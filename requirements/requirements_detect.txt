@@ -1,0 +1,14 @@
+# 深度学习物件检测（可选）：YOLO11 训练 / 推理（CPU）
+# 不装本清单时，DetectService 会自动降级为纯几何法，不影响主链路。
+# torch CPU 版需先指定 PyTorch CPU 索引安装，华为云镜像不含 +cpu 后缀：
+#   pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+# 再从默认 PyPI 源装 ultralytics：
+#   pip install ultralytics==8.4.216
+torch==2.6.0+cpu
+torchvision==0.21.0+cpu
+ultralytics==8.4.216
+
+# 实测传递依赖（Python 3.10.11，本 venv 未装 pybullet，numpy 2.x 未撞冲突）：
+#   numpy 2.2.6（ultralytics 升级；勿与装了 pybullet/adaptive 的环境混用同一 venv）
+#   opencv-python 5.1.0.95（与 opencv-python-headless 并存，import cv2 解析到 5.1）
+#   matplotlib 3.10.9 / polars 2.0.0 / requests 2.34.2 / pyyaml / tqdm / psutil 等

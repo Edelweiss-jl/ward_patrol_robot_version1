@@ -96,6 +96,7 @@ function refresh(previous=$('floor').value) {
     }
   }
   inspector();renderState();renderElevatorManager();
+  updatePlanStatus();
 }
 function transform() {const f=floor(), scale=Math.min((canvas.width-48)/f.width,(canvas.height-80)/f.height);return {scale,x:canvas.width/2,y:canvas.height/2+10};}
 function point(x,y) {const t=transform();return [t.x+x*t.scale,t.y-y*t.scale];}
@@ -115,9 +116,11 @@ function draw() {
     if(backgroundUrl!==f.background.data){backgroundUrl=f.background.data;backgroundImage=new Image();backgroundImage.onload=draw;backgroundImage.src=backgroundUrl;}
     if(backgroundImage?.complete){const [x,y]=point(f.background.x,f.background.y);const width=f.background.width_m*t.scale;ctx.globalAlpha=.45;ctx.drawImage(backgroundImage,x,y,width,width*backgroundImage.height/backgroundImage.width);ctx.globalAlpha=1;}
   }
+  if(f.background){
   ctx.strokeStyle='#e4ebee';ctx.lineWidth=1;
   for(let x=-f.width/2;x<=f.width/2;x+=1){ctx.beginPath();ctx.moveTo(...point(x,-f.height/2));ctx.lineTo(...point(x,f.height/2));ctx.stroke();}
   for(let y=-f.height/2;y<=f.height/2;y+=1){ctx.beginPath();ctx.moveTo(...point(-f.width/2,y));ctx.lineTo(...point(f.width/2,y));ctx.stroke();}
+  }
   const rectangles=compiled.find(c=>c.id===f.id)?.rectangles||f.objects.filter(o=>['wall','bed','furniture'].includes(o.kind));
   for(const o of rectangles)rectangle(o,o.kind==='wall'?'#596e7b':o.kind==='bed'?'#4a9a9c':'#b39b75');
   const namedBeds = bedsWithServiceNames(f);
@@ -956,6 +959,7 @@ action('useMapTemplate',async()=>{
   if (result?.valid) notice('已从模板创建独立草稿。调整布局后点「保存新版本」。');
 });
 action('exportMap',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(documentMap,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=documentMap.id+'.json';link.click();URL.revokeObjectURL(url);});
+action('exportIfc',async()=>{const response=await fetch('/api/maps/export-ifc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({map:documentMap,name:documentMap.name||'map'})});if(!response.ok){const err=await response.json().catch(()=>({}));throw Error(err.error||'IFC 导出失败');}const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=(documentMap.name||'map')+'.ifc';link.click();URL.revokeObjectURL(url);});
 $('importMap').onchange=async event=>{try{const data=JSON.parse(await event.target.files[0].text());const check=await api('/api/maps/validate',data);if(!check.valid){notice(check);return;}checkpoint();documentMap=data;dirty();refresh();await compile();}catch(error){notice(error.message);}};
 action('addFloor',()=>{checkpoint();const f={id:'F-'+uid().slice(0,8),name:'楼层 '+(documentMap.floors.length+1),width:20,height:16,objects:[],background:null};documentMap.floors.push(f);dirty();refresh();$('floor').value=f.id;refresh();});
 action('copyFloor',async()=>{checkpoint();documentMap=await api('/api/maps/copy-floor',{map:documentMap,floor_id:floor().id});dirty();refresh();$('floor').value=documentMap.floors.at(-1).id;refresh();await compile();});
@@ -963,9 +967,103 @@ action('resizeFloor',async()=>{checkpoint();floor().width=Number($('floorWidth')
 action('undo',async()=>{if(history.length){documentMap=history.pop();selected=null;refresh();await compile();}});
 action('deleteObject',async()=>{checkpoint();floor().objects=floor().objects.filter(o=>o.id!==selected);selected=null;dirty();refresh();await compile();});
 action('rotate',async()=>{const obj=floor().objects.find(o=>o.id===selected);if(obj){checkpoint();const before=clone(obj);obj.rotation=(obj.rotation+15)%360;moveDoors(before,obj);dirty();refresh();await compile();}});
-$('background').onchange=event=>{const file=event.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{checkpoint();floor().background={data:reader.result,width_m:floor().width,x:-floor().width/2,y:floor().height/2};dirty();draw();};reader.readAsDataURL(file);};
+action('pickBackground',()=>$('background').click());
+$('background').onchange=async event=>{
+  const file=event.target.files[0];if(!file)return;
+  const dataUrl=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsDataURL(file);});
+  // 先用原图宽高比给临时尺寸，保证画面不空；拿到边缘分析结果后再替换成贴合尺寸
+  const [width,height]=await new Promise(resolve=>{const img=new Image();img.onload=()=>{const ratio=img.height/img.width;let w,h;if(img.width>=img.height){w=20;h=20*ratio;}else{h=20;w=20/ratio;}w=Math.round(Math.min(100,Math.max(2,w))*100)/100;h=Math.round(Math.min(100,Math.max(2,h))*100)/100;resolve([w,h]);};img.src=dataUrl;});
+  checkpoint();
+  const f=floor();
+  f.objects=[];selected=null;
+  f.width=width;f.height=height;f.area_defined=true;
+  f.background={data:dataUrl,name:file.name,width_m:width,x:-width/2,y:height/2};
+  delete f.outline;
+  dirty();refresh();
+  compile().catch(error=>notice(error.message));
+  notice('正在分析底图边缘，规划贴合的地面尺寸…');
+  try{
+    const bounds=await api('/api/maps/plan-bounds',{image:dataUrl,name:documentMap.name||'平面图草案'});
+    if(bounds&&!bounds.error&&bounds.width_m){
+      f.width=bounds.width_m;f.height=bounds.height_m;f.area_defined=true;
+      // 本地 CV 自动描的外墙轮廓易内收、误判外墙越界，预览阶段不挂硬轮廓；
+      // 多边形形状由云端 VLM 识别或人工描边写入。
+      delete f.outline;
+      f.background={...bounds.background,name:file.name};
+      dirty();refresh();
+      await compile();
+    }else if(bounds&&bounds.error){
+      notice('底图边缘分析：'+bounds.error+'，暂按原图比例铺放。');
+    }
+  }catch(error){
+    notice('底图边缘分析失败，暂按原图比例铺放：'+error.message);
+  }
+  updatePlanStatus();
+  notice('已上传底图，正在自动识别建模…');
+  runExtraction(true);
+};
+function updatePlanStatus(){
+  const bgStatus=$('bgStatus'), bgName=$('bgName');
+  if(!bgStatus||!documentMap||!documentMap.floors||!documentMap.floors.length)return;
+  const f=floor(), bg=f.background;
+  if(bg&&bg.data){
+    bgStatus.textContent=`已加载：${bg.name||'底图'}（约 ${f.width} × ${f.height} m）`;
+    bgStatus.classList.remove('muted');
+    if(bgName)bgName.textContent=bg.name||'已选择图片';
+  }else{
+    bgStatus.textContent='尚未选择底图';
+    bgStatus.classList.add('muted');
+    if(bgName)bgName.textContent='未选择图片';
+  }
+}
+function setExtractStatus(text,muted=true){
+  const el=$('extractStatus');
+  if(!el)return;
+  el.textContent=text;
+  el.classList.toggle('muted',muted);
+}
 action('calibrate',()=>{if(!floor().background)throw Error('请先上传底图');calibration=[];notice('依次点击底图上已知距离的两个点');});
-action('clearBackground',()=>{checkpoint();floor().background=null;dirty();draw();});
+action('clearBackground',()=>{checkpoint();floor().background=null;dirty();draw();updatePlanStatus();});
+async function runExtraction(auto=false){
+  const bg=floor().background;
+  if(!bg||!bg.data){ if(!auto) throw Error('请先在「底图」选择一张平面图'); return; }
+  const useDetect=$('useDetect')?.checked ?? false;
+  const useVlm=$('useCloudVLM')?.checked ?? false;
+  const source=useVlm?'vlm':'local';
+  notice(source==='vlm'?'正在云端识别平面图，约需 1–3 分钟，请耐心等待…':'正在识别平面图，请稍候…');
+  setExtractStatus(source==='vlm'?'正在云端识别平面图，约需 1–3 分钟…':'正在识别平面图，请稍候…',true);
+  let result;
+  try{
+    result=await api('/api/maps/extract-plan',{image:bg.data,name:documentMap.name||'平面图草案',detect:useDetect,source});
+  }catch(error){ notice('识别失败：'+error.message); setExtractStatus('识别失败：'+error.message,true); return; }
+  const s=result.stats;
+  let counts=`识别到 ${s.walls} 段墙、${s.doors||0} 个门、${s.beds} 张床、${s.furniture} 件家具`;
+  if(useVlm){
+    counts+=result.source==='vlm'?'；云端视觉模型识别':'；云端未成功，已回退本地几何法';
+  }
+  if(useDetect){
+    counts+=result.detect?`；深度学习检出 ${s.detected||0} 件`:'（深度学习模型未就绪，已退回纯几何法）';
+  }
+  if(!auto && !window.confirm(counts+'。将替换本层手绘对象，其他楼层保留，是否继续？'))return;
+  checkpoint();
+  const draft=result.map.floors[0];
+  const f=floor();
+  f.objects=draft.objects;
+  if(draft.background&&!draft.background.name)draft.background.name=f.background?.name;
+  f.background=draft.background||f.background;
+  f.width=draft.width;f.height=draft.height;f.area_defined=true;
+  if(Array.isArray(draft.outline)&&draft.outline.length>=3)f.outline=draft.outline;
+  else if(draft.outline==null&&'outline' in draft)delete f.outline;
+  selected=null;compiled=[];preview=[];
+  dirty();refresh();
+  await compile();
+  notice(counts+'。'+s.note);
+  setExtractStatus(counts+(s.note?'。'+s.note:''),false);
+}
+action('extractPlan',()=>runExtraction(false));
+action('linkSaveMap',()=>$('saveMap').click());
+action('linkExportIfc',()=>$('exportIfc').click());
+action('linkNextFleet',()=>$('workspaceNext').click());
 action('preview',async()=>{
   const result=await api('/api/preview',{map:documentMap,...configuration});
   preview=result.results.flatMap(row=>row.segments||[row]);
@@ -1883,9 +1981,9 @@ $('publishSelectedTasks').onclick=()=>handleTaskAction(()=>publishEditorTasks([.
 
 async function deleteSavedTask(record, permanent=false) {
   const number=record.display_number||record.number||record.id;
-  const question=permanent || record.resumed_from ?
-    '删除任务 '+number+'？该任务的巡检结果和地图标记会一并移除，删除后无法恢复。':
-    record.status==='published'?'归档任务 '+number+'？归档后可在「归档管理」中查询。':
+  const question=permanent
+    ? '删除任务 '+number+'？该任务的巡检结果和地图标记会一并移除，删除后无法恢复。'
+    : record.status==='published'?'归档任务 '+number+'？归档后可在「归档管理」中查询，原运行记录仍可回放。':
       '删除任务 '+number+' 并释放编号？';
   if (!confirm(question)) return;
   const result=await api('/api/editor/tasks',{action:permanent?'permanent_delete':'delete',id:record.id,
@@ -1909,6 +2007,54 @@ async function deleteSavedTask(record, permanent=false) {
 }
 
 const taskQueueStatus={pending:'待分配',assigned:'执行中',completed:'已完成',cancelled:'已取消',expired:'已超时'};
+// 事件日志里只把这些"新出现、要人看懂"的名字翻译成中文，其余的照旧显示原名
+const eventLabels={
+  obstacle_negotiated:'行人交涉让行',
+  obstacle_pushed:'推车搬运移开',
+  obstacle_push_aborted:'推车搬运中断',
+  obstacle_unresolvable:'障碍无法处置',
+  obstacle_added:'添加障碍',
+  obstacle_moved:'移动障碍',
+  obstacle_removed:'移除障碍',
+  road_closure_changed:'管理封路变更',
+  task_interrupted:'任务中断（进度保留）',
+  task_resumed:'任务从断点恢复',
+  escape_maneuver:'卡死后脱困退让'
+};
+const TERMINAL_VISIT_STATES=['completed','cancelled','expired'];
+function taskCanRerun(record,visits) {
+  if (replay || record.archived || !record.map_id) return false;
+  if (['saved','queued','publishing'].includes(record.status)) return false;
+  // 当前没有进行中的巡查也能重新执行：先退回「待分配」，下次「准备巡查」时
+  // 自动排进队列。以前这里要求必须先准备巡查，按钮永远是灰的。
+  return !visits.some(({task})=>!TERMINAL_VISIT_STATES.includes(task.status));
+}
+function taskRerunHint(record,ready) {
+  if (record.archived) return '已归档任务不可执行';
+  if (['saved','queued','publishing'].includes(record.status)) return '任务已在队列中';
+  if (!ready) return '任务还在执行中，结束后可重新执行';
+  if (!matchesCurrentMapRun() || state?.ended) {
+    return '当前没有进行中的巡查，点击后重新排队，准备巡查时自动执行';
+  }
+  return record.rerun_count?'已重新执行 '+record.rerun_count+' 次':'重新排进当前巡查队列';
+}
+async function rerunSavedTask(record) {
+  const number=record.display_number||record.id;
+  const live=matchesCurrentMapRun()&&!state?.ended;
+  const question='重新执行任务 '+number+'？该任务会重新排进巡查队列，从第一床开始再执行一遍，'+
+    (live?'将在当前巡查中接着执行。':'当前没有进行中的巡查，点「准备巡查」开始新一轮后自动执行。')+
+    '本轮的记录仍保留在历史回放里。';
+  if (!confirm(question)) return;
+  const result=await api('/api/editor/tasks',{action:'rerun',id:record.id,
+    map_id:record.map_id,request_id:record.request_id});
+  if (documentMap.id!==record.map_id || replay) return result;
+  await loadTaskRecords();
+  renderTaskQueues(viewingCurrentRun());
+  taskFeedback(result.pending_run
+    ? '任务 '+number+' 已重新排队（'+(result.beds||0)+' 床），点「准备巡查」开始新一轮后自动执行。'
+    : '任务 '+number+' 已重新排队（'+(result.beds||0)+' 床），将在当前巡查中从第一床开始执行。');
+  return result;
+}
 function setTaskQueueCount(id,label,count) {
   const button=$(id+'Button');
   const title=label+'（'+count+' 项）';
@@ -1916,13 +2062,23 @@ function setTaskQueueCount(id,label,count) {
 }
 
 function groupTaskVisits(visible) {
+  // 同一份任务「重新执行」后，新一轮的 patrol_id 是 `编号#n`。队列里按编号
+  // 归档，但同一份任务只认最新一轮——否则上一轮的已完成会和这一轮的待分配
+  // 混在一起，进度和状态都会算错。
   const groups=new Map(), specs=state?.task_specs||{};
+  const generations=new Map();
   for (const task of visible?state?.tasks||[]:[]) {
     const spec=specs[task.task_id]||{};
-    const id=spec.patrol_id||task.task_id;
-    if (!groups.has(id)) groups.set(id,[]);
-    groups.get(id).push({task,spec});
+    const raw=spec.patrol_id||task.task_id;
+    const cut=raw.indexOf('#');
+    const id=cut<0?raw:raw.slice(0,cut);
+    const generation=cut<0?0:Number(raw.slice(cut+1))||0;
+    const entry=generations.get(id)||{generation:-1,visits:[]};
+    if (generation>entry.generation) {entry.generation=generation;entry.visits=[];}
+    if (generation===entry.generation) entry.visits.push({task,spec});
+    generations.set(id,entry);
   }
+  for (const [id,entry] of generations) groups.set(id,entry.visits);
   return groups;
 }
 
@@ -1968,7 +2124,10 @@ function renderSavedTasks(records,groups) {
     detail.open=opened.has(record.id);
     const summary=document.createElement('summary');
     const displayNumber=record.display_number||record.id;
-    const visits=groups.get(record.id)||[];
+    // 重新执行后记录退回「待分配」，此时本轮还一次都没跑，不能拿上一轮的
+    // 访视去算进度（否则点完按钮还是显示"已完成 6/6"，看起来像没生效）。
+    const fresh=['queued','publishing'].includes(record.status);
+    const visits=fresh?[]:(groups.get(record.id)||[]);
     const visitStates=taskVisitStates(record,visits);
     const total=(record.beds?.length||0)*(record.count||1)||visitStates.length;
     const done=visitStates.filter(status=>status==='completed').length;
@@ -2022,6 +2181,18 @@ function renderSavedTasks(records,groups) {
         permanentDelete.onclick=()=>handleTaskAction(()=>deleteSavedTask(record,true));
         actions.append(permanentDelete);
       }
+      // 「重新执行」：本单已经结束（全部床位到达终态）时，把它重新排进当前巡查，
+      // 从第一床开始再跑一遍，任务编号与床位清单不变。
+      const rerun=document.createElement('button');
+      rerun.type='button';
+      rerun.className='rerun-task';
+      rerun.textContent='重新执行';
+      rerun.setAttribute('aria-label','重新执行 '+displayNumber);
+      const rerunReady=taskCanRerun(record,visits);
+      rerun.disabled=!rerunReady;
+      rerun.title=taskRerunHint(record,rerunReady);
+      rerun.onclick=()=>handleTaskAction(()=>rerunSavedTask(record));
+      actions.prepend(rerun);
       detail.append(actions);
       if (remove.disabled) {
         const hint=document.createElement('p');
@@ -2047,6 +2218,8 @@ function appendTaskRecordDetails(parent,record,{displayNumber,status,progress,sh
     ['截止时间',record.task.deadline==null?'未设置':record.task.deadline+' 仿真秒'],
     ['整单状态',status],['完成床位数',progress]];
   if (record.created_at) fields.push(['创建时间',formatTaskCreation(record.created_at)]);
+  if (record.rerun_count) fields.push(['重新执行', '第 '+record.rerun_count+' 次'+
+    (record.rerun_at?'（'+formatTaskCreation(record.rerun_at)+'）':'')]);
   for (const [label,value] of fields) {
     const title=document.createElement('dt'), text=document.createElement('dd');
     title.textContent=label;
@@ -2292,8 +2465,131 @@ action('pickObstaclePosition',()=>{
 $('sceneObstacleKind').onchange=()=>{
   const kind=$('sceneObstacleKind').value;
   $('sceneExtra').hidden=kind==='cart';
-  $('sceneExtraXLabel').textContent=kind==='person'?'终点 X（可选）':'封路宽（米）';
-  $('sceneExtraYLabel').textContent=kind==='person'?'终点 Y（可选）':'封路深（米）';
+  $('sceneExtraXLabel').textContent=kind==='person'?'终点 X（留空=自主走动）':'封路宽（米）';
+  $('sceneExtraYLabel').textContent=kind==='person'?'终点 Y（留空=自主走动）':'封路深（米）';
+  if (!sceneEditingId) {
+    const input=$('sceneObstacleId'), value=input.value.trim();
+    // 新编号跟着类型换前缀（cart-1 → person-1），手输的编号不覆盖
+    if (!value || /^(cart|person|closure)-\d+$/.test(value)) input.value=nextSceneObstacleId(kind);
+  }
+  updateSceneObstacleHint();
+};
+
+// ------------------------------------------------------------ 障碍编号：新建 / 选择
+// 已经设置好的障碍、封路都挂在编号上。"选择已有编号"就是把这个编号当前的参数
+// 填回表单（改位置、改类型、删掉）；"新建编号"则清空表单并给一个没被占用的
+// 默认编号，避免手输一串一样的字符。
+const sceneKindLabels={cart:'小推车',person:'行人',closure:'管理封路'};
+let sceneEditingId=null;
+
+function sceneObstacleEntries() {
+  const entries=[];
+  for (const item of state?.dynamic_obstacles||[]) {
+    entries.push({id:item.id,kind:item.kind,floor_id:item.floor_id,xy:item.xy,size:item.size});
+  }
+  for (const item of state?.road_closures||[]) {
+    entries.push({id:item.id,kind:'closure',floor_id:item.floor_id,xy:[item.x,item.y],
+      size:[item.width,item.height]});
+  }
+  return entries;
+}
+
+function findSceneObstacle(id) {
+  return sceneObstacleEntries().find(item=>item.id===id)||null;
+}
+
+function nextSceneObstacleId(kind) {
+  const used=new Set(sceneObstacleEntries().map(item=>item.id));
+  const prefix=kind==='person'?'person':kind==='closure'?'closure':'cart';
+  let index=1;
+  while (used.has(prefix+'-'+index)) index+=1;
+  return prefix+'-'+index;
+}
+
+function renderSceneObstaclePick() {
+  const pick=$('sceneObstaclePick');
+  if (!pick) return;
+  const entries=sceneObstacleEntries();
+  // 只按"编号/类型/楼层"变化重建下拉：行人会一直走动，xy 每帧都在变，
+  // 把它放进 key 会让下拉框每帧重建，用户根本选不动。
+  const key=JSON.stringify([$('sceneObstacleId').value.trim(),sceneEditingId,
+    entries.map(item=>[item.id,item.kind,item.floor_id])]);
+  if (pick.dataset.entries===key) return;
+  pick.dataset.entries=key;
+  const current=$('sceneObstacleId').value.trim();
+  const rows=[['','＋ 新建编号']];
+  for (const item of entries.slice().sort((a,b)=>a.id.localeCompare(b.id))) {
+    const floorName=documentMap?.floors?.find(floor=>floor.id===item.floor_id)?.name||item.floor_id;
+    rows.push([item.id,item.id+'（'+(sceneKindLabels[item.kind]||item.kind)+' · '+floorName+'）']);
+  }
+  if (current && !entries.some(item=>item.id===current)) rows.push([current,'（未保存）'+current]);
+  options('sceneObstaclePick',rows);
+  pick.value=current&&entries.some(item=>item.id===current)?current:'';
+}
+
+function loadSceneObstacle(id) {
+  const input=$('sceneObstacleId');
+  const item=id?findSceneObstacle(id):null;
+  input.value=id||'';
+  if (!item) {
+    sceneEditingId=null;
+    const kind=$('sceneObstacleKind').value;
+    input.value=nextSceneObstacleId(kind);
+    $('sceneExtraX').value='';
+    $('sceneExtraY').value='';
+    updateSceneObstacleHint();
+    renderSceneObstaclePick();
+    return;
+  }
+  sceneEditingId=item.id;
+  $('sceneObstacleKind').value=item.kind;
+  $('sceneObstacleKind').onchange();
+  if (item.floor_id && item.floor_id!==floor().id) {
+    $('floor').value=item.floor_id;
+    $('floor').onchange();
+  }
+  $('sceneObstacleX').value=Number(item.xy[0]).toFixed(2);
+  $('sceneObstacleY').value=Number(item.xy[1]).toFixed(2);
+  if (item.kind==='closure') {
+    $('sceneExtraX').value=Number(item.size[0]).toFixed(2);
+    $('sceneExtraY').value=Number(item.size[1]).toFixed(2);
+  } else {
+    $('sceneExtraX').value='';
+    $('sceneExtraY').value='';
+  }
+  updateSceneObstacleHint();
+  renderSceneObstaclePick();
+}
+
+function updateSceneObstacleHint() {
+  const hint=$('sceneObstacleHint');
+  if (!hint) return;
+  const kind=$('sceneObstacleKind').value;
+  const id=$('sceneObstacleId').value.trim();
+  const exists=!!findSceneObstacle(id);
+  hint.textContent=[
+    exists?'编号 '+id+' 已存在：保存会更新它的位置与参数，点「移除」可清掉。':
+      (id?'编号 '+id+' 是新编号：保存后出现在场景里，车辆扫描到才会发现。':''),
+    kind==='cart'?'小推车：可移动物体，没有自主移动能力，机器人会把它推到旁边。':
+      kind==='person'?'行人：可交涉对象，只给初始位置就会自己走动，遇到车会自己让开。':
+        '管理封路：固定静态障碍，搬不动也谈不动，只能等解除后恢复通行。'
+  ].filter(Boolean).join(' ');
+}
+
+$('sceneObstaclePick').onchange=()=>{
+  loadSceneObstacle($('sceneObstaclePick').value);
+  $('sceneObstacleResult').textContent='';
+  $('sceneObstacleId').focus();
+};
+action('newSceneObstacleId',()=>{
+  loadSceneObstacle(null);
+  $('sceneObstacleResult').textContent='已切换到新编号，填好位置后点「添加或移动」即可加入场景。';
+  $('sceneObstacleX').focus();
+});
+$('sceneObstacleId').oninput=()=>{
+  sceneEditingId=findSceneObstacle($('sceneObstacleId').value.trim())?$('sceneObstacleId').value.trim():null;
+  updateSceneObstacleHint();
+  renderSceneObstaclePick();
 };
 
 function sceneNumber(id) {
@@ -2316,7 +2612,11 @@ async function sendSceneCommand(remove) {
   }
   const result=await command(input);
   pendingSceneCommand={id:result.command_id,run_id:input.run_id};
-  $('sceneObstacleResult').textContent='已提交，等待仿真步生效。';
+  $('sceneObstacleResult').textContent=kind==='person'&&!input.target
+    ?'已提交：行人会围绕该位置自主走动。':'已提交，等待仿真步生效。';
+  sceneEditingId=null;
+  renderSceneObstaclePick();
+  updateSceneObstacleHint();
 }
 for (const [id,remove] of [['saveSceneObstacle',false],['removeSceneObstacle',true]]) {
   action(id,async()=>{
@@ -2330,6 +2630,8 @@ function renderPerceptionMonitor(visible) {
   $('perceptionMonitor').hidden=!observations;
   if (!observations) return;
   $('obstacleControls').hidden=!!replay;
+  renderSceneObstaclePick();
+  updateSceneObstacleHint();
   const pick=$('perceptionRobot'), ids=Object.keys(observations);
   const key=JSON.stringify(ids);
   if (pick.dataset.robots!==key) {
@@ -2338,11 +2640,16 @@ function renderPerceptionMonitor(visible) {
   }
   const local=observations[pick.value], scan=local?.scan;
   const metrics=robotPerceptionView()?null:state.perception_metrics?.[pick.value];
+  const dstar=state?.dstar_metrics?.[pick.value];
   const text=[pick.value,local?.decision,
     scan?'扫描步 '+scan.step:'等待扫描',
     robotPerceptionView()?'绿格为空闲，橙格为观测到的移动障碍，其余未确认':'全景显示场景障碍与管理封路',
     metrics?.min_clearance!=null?'最小间距 '+metrics.min_clearance+' m':'',
-    metrics?'接触步 '+metrics.contact_steps+' · 动态障碍拦截 '+metrics.truth_interventions+' · 多车联锁 '+(metrics.vehicle_guard_steps||0):''].filter(Boolean).join(' · ');
+    metrics?'接触步 '+metrics.contact_steps+' · 动态障碍拦截 '+metrics.truth_interventions+' · 多车联锁 '+(metrics.vehicle_guard_steps||0)+
+      (metrics.escapes?' · 卡死脱困 '+metrics.escapes+' 次':''):'',
+    metrics?'行人交涉 '+(metrics.negotiated||0)+' 次 · 推车搬运 '+(metrics.pushed||0)+' 次':'',
+    dstar?'D* Lite 增量重规划 '+(dstar.replans||0)+' 次 · 本次扩展 '+(dstar.last_expanded??0)+' 节点 / '+
+      Number(dstar.last_ms??0).toFixed(2)+' ms · 兜底 A* '+(dstar.fallbacks||0)+' 次':''].filter(Boolean).join(' · ');
   if ($('perceptionStatus').textContent!==text) $('perceptionStatus').textContent=text;
   if (pendingSceneCommand && pendingSceneCommand.run_id===state.run_id) {
     const event=state.events?.findLast(item=>item.command_id===pendingSceneCommand.id &&
@@ -2400,7 +2707,7 @@ function renderState() {
   renderPerceptionMonitor(visible);
   scheduleTaskQueueRefresh();
   $('events').textContent=visible && (replay || state?.started)
-    ? (state.events||[]).slice(-35).map(e=>`${e.event_id} 步${e.step} ${e.event} ${e.task_id||''} ${e.reason||''}`).join('\n') : '';
+    ? (state.events||[]).slice(-35).map(e=>`${e.event_id} 步${e.step} ${eventLabels[e.event]||e.event} ${e.task_id||''} ${e.reason||''}`).join('\n') : '';
   draw();
 }
 action('refreshRuns',async()=>options('runs',(await api('/api/runs')).map(id=>[id,id])));

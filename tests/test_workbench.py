@@ -157,7 +157,7 @@ class WorkbenchTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'),'Node is needed for workbench state checks')
     def test_guidance_readiness_and_map_edit_guards(self):
-        for script in ('workbench_checks.js','replay_navigation_checks.js'):
+        for script in ('workbench_checks.js','replay_navigation_checks.js','editor_logic_checks.js'):
             result=subprocess.run(['node',str(Path(__file__).with_name(script))],
                 text=True,encoding='utf-8',capture_output=True,check=True)
             self.assertIn('passed',result.stdout)

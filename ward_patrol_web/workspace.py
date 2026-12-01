@@ -10,6 +10,11 @@ from urllib.parse import urlparse, parse_qs
 from uuid import uuid4
 from ward_patrol.maps.geometry import MapStore, blank_map, copy_floor, validate, compile_floor, Planner, DEFAULT_MODELS, legacy_map
 from ward_patrol.maps.templates import hospital_templates
+from ward_patrol.map_extract import extract_plan
+from ward_patrol.map_extract.extract import plan_bounds
+from ward_patrol.map_extract.bim_export import export_ifc_bytes
+from ward_patrol.map_extract.vlm import extract_plan_vlm, VLMError
+from ward_patrol.detect.service import get_detect_service
 from ward_patrol.maps.elevators import elevator_action
 from ward_patrol.runtime.editable import normalize_patrol_fields, validate_models, validate_parking_assignments, validate_setup
 from ward_patrol.runtime.elevator import Ride, build_elevators, cross_floor_route
@@ -19,6 +24,11 @@ from ward_patrol_web.census import BedCensus, service_beds
 
 TASK_NUMBER_TIMEZONE = timezone(timedelta(hours=8))
 TERMINAL_VISIT_STATES = {'completed', 'cancelled', 'expired'}
+
+
+def patrol_record_id(patrol_id):
+    """`PATROL-...-0001#2` 是同一份任务的第二轮执行，归属仍是 `PATROL-...-0001`。"""
+    return patrol_id.split('#', 1)[0] if isinstance(patrol_id, str) else patrol_id
 
 
 class TaskBedConflict(ValueError):
@@ -40,6 +50,11 @@ class Workspace:
         self.maps=MapStore(self.root/'maps')
         self.lock=threading.RLock()
         self.census = BedCensus(self)
+        # 运行日志尾部快照的缓存：key=路径，value=((mtime, size), 快照)
+        self._latest_snapshot_cache = {}
+        # 已删除任务编号、中断恢复快照的缓存，避免高频重复解析大文件
+        self._deleted_ids_cache = {}
+        self._recovery_cache = {}
         legacy_templates = ('corridor', 'ring')
         templates = list(hospital_templates())
         self.template_ids = {*legacy_templates, *(template['id'] for template in templates)}
@@ -72,6 +87,12 @@ class Workspace:
         if document.get('id') in self.template_ids and (version == 1 or (version == 0 and template_draft is True)):
             document['id'] = uuid4().hex
         return self.maps.save(document)
+
+    def export_ifc(self, data):
+        document = data.get('map')
+        if not isinstance(document, dict):
+            raise ValueError('缺少地图数据')
+        return export_ifc_bytes(document)
 
     def configuration(self):
         path=self.root/'editor_config.json'
@@ -186,13 +207,17 @@ class Workspace:
             return bed_keys.get(bed, (None, bed))
 
         def groups(snapshot):
+            # 同一份任务可能有"重新执行"的第二轮（patrol_id 带 #n）。队列里
+            # 只看最新一轮：否则上一轮的 completed 会和这一轮的 pending 混在
+            # 一起，进度永远算不对、任务也永远"结束不了"。
             specs = snapshot.get('task_specs', {})
-            visits = {}
+            generations = {}
             for task in snapshot.get('tasks', []):
                 task_id = task['task_id']
-                patrol_id = specs.get(task_id, {}).get('patrol_id') or task_id
-                visits.setdefault(patrol_id, []).append(task)
-            return visits
+                raw = specs.get(task_id, {}).get('patrol_id') or task_id
+                base, _, suffix = raw.partition('#')
+                generations.setdefault(base, {}).setdefault(int(suffix or 0), []).append(task)
+            return {base: levels[max(levels)] for base, levels in generations.items()}
 
         active_id = state.get('run_id')
         active_groups = groups(state) if state.get('map_id') == map_id else {}
@@ -248,12 +273,56 @@ class Workspace:
         folder = self.root/'runs'/run_id
         final = folder/'snapshot.json'
         if final.exists():
+            # 收尾快照同样会被反复读取（任务对账、床位占用），一并按指纹缓存
+            stamp = ('final',) + tuple(self._file_stamp(final))
+            cached = self._latest_snapshot_cache.get(final)
+            if cached and cached[0] == stamp:
+                return cached[1]
             try:
-                return json.loads(final.read_text(encoding='utf-8'))
-            except json.JSONDecodeError:
+                snapshot = json.loads(final.read_text(encoding='utf-8'))
+            except (json.JSONDecodeError, OSError):
                 pass
-        snapshots = self._read_json_lines(folder/'snapshots.jsonl')
-        return snapshots[-1] if snapshots else {}
+            else:
+                self._latest_snapshot_cache[final] = (stamp, snapshot)
+                return snapshot
+        path = folder/'snapshots.jsonl'
+        try:
+            stamp = (path.stat().st_mtime_ns, path.stat().st_size)
+        except OSError:
+            return {}
+        # 这里以前每次都把整份 snapshots.jsonl 读完再取最后一行。一次几分钟的
+        # 巡查就能写出一百多兆，而它每 30 个仿真步被调用一次——服务会直接卡死
+        # 在"读日志"上（网页状态接口超时、车看起来不动）。改成只从文件尾部读，
+        # 并按 (mtime, size) 缓存结果。
+        cached = self._latest_snapshot_cache.get(path)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        snapshot = self._tail_json_line(path)
+        self._latest_snapshot_cache[path] = (stamp, snapshot)
+        return snapshot
+
+    @staticmethod
+    def _tail_json_line(path, block=65536):
+        """从文件末尾往前读，取最后一条完整的 JSON 行。"""
+        try:
+            with path.open('rb') as file:
+                file.seek(0, 2)
+                size = file.tell()
+                window = min(size, block)
+                while True:
+                    file.seek(size - window)
+                    chunk = file.read(window)
+                    lines = [line for line in chunk.splitlines() if line.strip()]
+                    if len(lines) > 1 or window >= size:
+                        for line in reversed(lines):
+                            try:
+                                return json.loads(line)
+                            except (json.JSONDecodeError, UnicodeDecodeError):
+                                continue
+                        return {}
+                    window = min(size, window * 2)
+        except OSError:
+            return {}
 
     def _reconcile_task_publications(self, records, state):
         active_id = state.get('run_id')
@@ -299,7 +368,7 @@ class Workspace:
             retained = dict(task.get('retained_visit_states', {}))
             specs = snapshot.get('task_specs', {})
             visits = [visit for visit in snapshot.get('tasks', [])
-                      if specs.get(visit['task_id'], {}).get('patrol_id') == task['id']]
+                      if patrol_record_id(specs.get(visit['task_id'], {}).get('patrol_id')) == task['id']]
             available = [index for index in range(len(task['beds'])*task['count']) if str(index) not in retained]
             if (not visits or len(visits) != len(available)
                     or all(visit['status'] in TERMINAL_VISIT_STATES for visit in visits)):
@@ -317,8 +386,29 @@ class Workspace:
         if not isinstance(run_id, str) or not re.fullmatch('[a-f0-9]{32}', run_id):
             return {}
         folder = self.root/'runs'/run_id
+        # 任务对账每 30 个仿真步就会跑一次，这里以前每次都重新读旧运行的日志。
+        # 一次几分钟的巡查能写出上 GB 的 snapshots.jsonl，于是整台服务都卡在
+        # 这里；旧运行的文件不会再变，按四个文件的 (mtime, size) 指纹缓存即可。
+        stamp = tuple(self._file_stamp(folder/name)
+                      for name in ('snapshot.json', 'snapshots.jsonl', 'events.jsonl', 'commands.jsonl'))
+        cached = self._recovery_cache.get(run_id)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        snapshot = self._recovery_snapshot_uncached(folder)
+        self._recovery_cache[run_id] = (stamp, snapshot)
+        return snapshot
+
+    @staticmethod
+    def _file_stamp(path):
+        try:
+            info = path.stat()
+        except OSError:
+            return None
+        return (info.st_mtime_ns, info.st_size)
+
+    def _recovery_snapshot_uncached(self, folder):
         # A final snapshot is authoritative. After interruption, complete the last snapshot from the event log.
-        snapshot = self._latest_task_snapshot(run_id)
+        snapshot = self._latest_task_snapshot(folder.name)
         if (folder/'snapshot.json').is_file():
             return snapshot
         visits = {visit['task_id']:dict(visit) for visit in snapshot.get('tasks', [])}
@@ -382,6 +472,54 @@ class Workspace:
                           run_id=task.get('run_id')) for task in archived]
         return sorted(tasks, key=lambda task: task['archived_at'] or task['created_at'] or '', reverse=True)
 
+    def rerun_editor_task(self, data, runner):
+        """把一条已经结束的巡查任务重新排进当前巡查队列。
+
+        只是把这条任务记录退回「待分配」、清空本单的断点进度，任务编号、
+        床位清单、服务参数都不动——所以重跑出来的是同一件事，历史运行记录
+        也还挂在原来那次巡查上，不会被覆盖。
+        """
+        task_id = data.get('id')
+        with self.lock:
+            records = self._task_records()
+            state = runner.snapshot()
+            self._reconcile_task_publications(records, state)
+            task = records.get(task_id)
+            if task is None or task.get('status') == 'deleted':
+                raise ValueError('任务记录不存在，请刷新任务队列后重试')
+            if task['map_id'] != data.get('map_id') or task.get('request_id') != data.get('request_id'):
+                raise ValueError('任务记录已变化，请刷新队列后重试')
+            if task.get('archived'):
+                raise ValueError('已归档的任务不能重新执行，请先在归档管理中恢复')
+            # 当前巡查跑的是另一张地图：排进去也不可能被执行，直接说清楚。
+            # （没有进行中的巡查时不拦，排好队等下次「准备巡查」。）
+            if state.get('map_id') and state['map_id'] != task['map_id'] and not state.get('ended'):
+                raise ValueError('这项任务属于另一张地图，请切换到对应地图后再执行')
+            if task['status'] in ('saved', 'queued', 'publishing'):
+                raise ValueError('任务已经在队列里，无需重新执行')
+            _, _, visit_states, _ = self._task_bed_occupancy(task['map_id'], records, state)
+            statuses = visit_states.get(task_id, [])
+            if statuses and any(status not in TERMINAL_VISIT_STATES for status in statuses):
+                raise ValueError('任务还在执行中，请等本单结束后再重新执行')
+            total = len(task['beds']) * task['count']
+            # 去掉 run_id 才会被当前巡查重新接收（否则"本 run 已发布过"会被跳过）
+            for key in ('retained_visit_states', 'resumed_from', 'command_id', 'error', 'run_id'):
+                task.pop(key, None)
+            # 当前巡查还没开始（或已经结束）时也能重新执行：先退回「待分配」，
+            # 等用户点「准备巡查」起新一轮运行，submit_queued_editor_tasks 会把
+            # 它自动排进去。以前这里直接报"请先准备巡查"，按钮等于不能用。
+            live = (state.get('map_id') == task['map_id'] and state.get('started')
+                    and not state.get('ended'))
+            task.update(status='queued', rerun_count=int(task.get('rerun_count', 0)) + 1,
+                        rerun_at=datetime.now(timezone.utc).isoformat(), rerun_beds=total)
+            if not live:
+                task['rerun_pending_run'] = True
+            else:
+                task.pop('rerun_pending_run', None)
+            self._write_json(self.task_queue_path, records)
+            return dict(rerun=True, id=task_id, beds=total, pending_run=not live,
+                        number=task.get('display_number') or task_id)
+
     def delete_editor_task(self, data, runner, *, permanent=False):
         task_id = data['id']
         with self.lock:
@@ -423,9 +561,27 @@ class Workspace:
         return {'deleted': True}
 
     def _deleted_patrol_ids(self, map_id):
+        """被删除的任务编号集合。
+
+        这个函数以前每次调用都要把 task_queue.json 读出来再解析；而它挂在
+        `/api/state`、SSE 流和床位页的调用链上，每秒会被调几十次，任务一多
+        整个服务就被"读文件"拖住。任务记录只在写入时才会变，所以按文件
+        (mtime, size) 缓存一次解析结果即可。
+        """
         with self.lock:
-            return {task['id'] for task in self._task_records().values()
-                    if task['map_id'] == map_id and task['status'] == 'deleted'}
+            path = self.task_queue_path
+            try:
+                info = path.stat()
+                stamp = (info.st_mtime_ns, info.st_size)
+            except OSError:
+                return set()
+            cached = self._deleted_ids_cache.get(map_id)
+            if cached and cached[0] == stamp:
+                return cached[1]
+            deleted = {task['id'] for task in self._task_records().values()
+                       if task['map_id'] == map_id and task['status'] == 'deleted'}
+            self._deleted_ids_cache[map_id] = (stamp, deleted)
+            return deleted
 
     def visible_snapshot(self, snapshot):
         frames, _ = visible_run_data([snapshot], snapshot.get('events', []),
@@ -510,9 +666,16 @@ class Workspace:
             task.update(status='publishing', run_id=run_id, command_id=command_id)
             task.pop('error', None)
         self._write_json(self.task_queue_path, records)
-        payload = [dict({key: task[key] for key in ('id','beds','count','period','task')},
-                        display_number=task.get('display_number'),
-                        skip_visits=sorted(map(int,task.get('retained_visit_states', {})))) for task in tasks]
+        payload = []
+        for task in tasks:
+            entry = {key: task[key] for key in ('id','beds','count','period','task')}
+            entry['display_number'] = task.get('display_number')
+            entry['skip_visits'] = sorted(map(int,task.get('retained_visit_states', {})))
+            # 重新执行过的任务在同一轮巡查里已经有了同编号的一轮，第二轮的
+            # patrol_id 加上 #n 区分代号，任务编号和床位清单保持不变。
+            if task.get('rerun_count'):
+                entry['patrol_id'] = '%s#%d' % (task['id'], int(task['rerun_count']))
+            payload.append(entry)
         submit(dict(action='publish_patrols', run_id=run_id, command_id=command_id, records=payload))
 
     def update_model(self, command):
@@ -601,6 +764,32 @@ class Workspace:
             return elevator_action(data,models)
         if path=='/api/maps/blank':
             return blank_map(data.get('name','新病区'))
+        if path=='/api/maps/plan-bounds':
+            try:
+                return plan_bounds(data.get('image',''), data.get('width_m'))
+            except ValueError as exc:
+                return dict(error=str(exc))
+        if path=='/api/maps/extract-plan':
+            service = get_detect_service()
+            source = data.get('source')
+            fallback_note = ''
+            if source == 'vlm':
+                try:
+                    document, stats = extract_plan_vlm(data.get('image',''),
+                                                       data.get('name','云端视觉识别草案'),
+                                                       width_m=data.get('width_m'))
+                    return dict(map=document, stats=stats, detect=service.available, source='vlm')
+                except VLMError as exc:
+                    fallback_note = f'云端视觉模型未成功（{exc}），已回退本地几何法。'
+            detector = service.detector() if data.get('detect') else None
+            document, stats = extract_plan(data.get('image',''), data.get('name','平面图草案'),
+                                         data.get('width_m'), detector=detector)
+            if fallback_note:
+                stats['source'] = 'local-fallback'
+                stats['note'] = fallback_note + stats.get('note', '')
+            return dict(map=document, stats=stats, detect=service.available, source=source)
+        if path=='/api/maps/export-ifc':
+            return self.export_ifc(data)
         if path=='/api/maps/save':
             return self.save_map(data)
         if path=='/api/maps/rename':
@@ -662,7 +851,10 @@ class Workspace:
         return None
 
     def setup(self, data):
-        document=next((m for m in self.maps.list() if m['id']==data['map_id'] and m['version']==data['version']),None)
+        # 地图解析结果现在是跨请求缓存共享的，运行时会往文档里写运行期字段，
+        # 所以这里必须给出一份独立副本，不能把缓存对象直接交出去。
+        document=next((deepcopy(m) for m in self.maps.list()
+                       if m['id']==data['map_id'] and m['version']==data['version']),None)
         if document is None:
             raise ValueError('地图版本不可用，请选择可用版本、恢复归档版本或保存新版本')
         validate_setup(document,data['models'],data['instances'])

@@ -1,0 +1,4 @@
+# 平面图草案自动提取：图像预处理、轮廓与墙线/物件几何识别
+# numpy 跟随主环境（web 环境 1.26.x），此处不单独钉版本，避免与 pybullet/adaptive 冲突。
+Pillow>=10,<12
+opencv-python-headless>=4.8,<4.11

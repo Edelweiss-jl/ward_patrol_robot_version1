@@ -4,15 +4,17 @@ import csv
 from dataclasses import asdict
 import io
 import json
+import re
 from pathlib import Path
 import threading
 import time
 from queue import Queue, Empty
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from ward_patrol.runtime.core import Runtime, DT
 from ward_patrol.runtime.editable import EditableRuntime
+from ward_patrol_web import dstar_api
 from ward_patrol_web.workspace import TaskBedConflict, VacantTaskBeds, Workspace
 from ward_patrol_web.census import OccupancyConflict, service_beds
 from ward_patrol.maps.geometry import legacy_map
@@ -124,7 +126,7 @@ class SimRunner(threading.Thread):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, data, content_type='application/json; charset=utf-8', status=200):
+    def reply(self, data, content_type='application/json; charset=utf-8', status=200, extra_headers=None):
         body = json.dumps(data,ensure_ascii=False).encode() if isinstance(data,(dict,list)) else data
         self.send_response(status)
         self.send_header('Content-Type',content_type)
@@ -133,12 +135,20 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/api/editor/tasks', '/api/maps', '/api/maps/manage', '/api/archives/tasks',
                     '/api/state', '/api/replay', '/api/bed-census', '/api/bed-census/history') or path.startswith('/api/csv/'):
             self.send_header('Cache-Control', 'no-store')
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
         try:
             url = urlparse(self.path)
+            # D* Lite 动态避障：独立的一组接口，不参与仿真线程，
+            # 也不改动下面任何既有路由。
+            if url.path.startswith('/api/dstar/'):
+                self.reply(dstar_api.handle_get(url, self.server.workspace))
+                return
             if url.path == '/api/bed-census/history':
                 query = parse_qs(url.query)
                 self.reply(self.server.workspace.census.history(
@@ -173,11 +183,22 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, OSError) as exc:
             self.reply({'error': str(exc)}, status=400)
             return
-        pages = {'/':'editor.html','/editor':'editor.html','/monitor':'index.html','/beds':'beds.html'}
-        if url.path in pages or url.path in ('/editor.js', '/furnishing.js', '/elevators.js', '/console.css', '/workbench.js', '/workbench.css', '/vitals.js', '/beds.js', '/beds.css', '/bed-map.js'):
+        pages = {'/':'editor.html','/editor':'editor.html','/monitor':'index.html','/beds':'beds.html',
+                 '/model3d':'model3d.html','/planner':'planner.html'}
+        if url.path in pages or url.path in ('/editor.js', '/furnishing.js', '/elevators.js', '/console.css',
+                                             '/workbench.js', '/workbench.css', '/vitals.js', '/beds.js',
+                                             '/beds.css', '/bed-map.js', '/model3d.js', '/planner.js',
+                                             '/planner.css'):
             name = pages.get(url.path,url.path[1:])
             mime = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}[Path(name).suffix] + '; charset=utf-8'
             self.reply(Path(__file__).with_name('static').joinpath(name).read_bytes(), mime)
+        elif url.path.startswith('/vendor/'):
+            vendor_name = Path(url.path[len('/vendor/'):]).name
+            vendor_path = Path(__file__).with_name('static')/'vendor'/vendor_name
+            if vendor_name and vendor_path.is_file() and vendor_path.suffix == '.js':
+                self.reply(vendor_path.read_bytes(), 'text/javascript; charset=utf-8')
+            else:
+                self.reply({'error':'not found'}, status=404)
         elif self.path == '/api/layout':
             self.reply(self.server.runner.layout)
         elif self.path in ('/api/state','/api/beds'):
@@ -222,6 +243,11 @@ class Handler(BaseHTTPRequestHandler):
             command = json.loads(self.rfile.read(length))
             if not isinstance(command, dict):
                 raise ValueError('请求应为 JSON 对象')
+            if self.path.startswith('/api/dstar/'):
+                # 放在"本次巡查已结束"检查之前：路径规划与巡查运行状态无关，
+                # 没有启动仿真时也能单独演示。
+                self.reply(dstar_api.handle_post(self.path, command, self.server.workspace))
+                return
             if self.path == '/api/bed-census':
                 workspace = self.server.workspace
                 document = workspace.census_map(command.get('map_id'), command.get('version'))
@@ -235,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(self.server.workspace.delete_editor_task(command, self.server.runner))
                 elif action == 'permanent_delete':
                     self.reply(self.server.workspace.delete_editor_task(command, self.server.runner, permanent=True))
+                elif action == 'rerun':
+                    self.reply(self.server.workspace.rerun_editor_task(command, self.server.runner))
                 elif action == 'publish':
                     result = self.server.workspace.publish_editor_tasks(command, self.server.runner)
                     self.reply(result, status=202)
@@ -245,6 +273,14 @@ class Handler(BaseHTTPRequestHandler):
                 setup = self.server.workspace.setup(command)
                 identity = self.server.runner.submit(dict(action='replace_run', setup=setup))
                 self.reply({'command_id': identity}, status=202)
+                return
+            if self.path == '/api/maps/export-ifc':
+                blob = self.server.workspace.export_ifc(command)
+                raw = str(command.get('name') or 'map')
+                ascii_name = re.sub(r'[^0-9A-Za-z_-]', '_', raw) or 'map'
+                self.reply(blob, 'application/octet-stream',
+                           extra_headers={'Content-Disposition':
+                               f"attachment; filename=\"{ascii_name}.ifc\"; filename*=UTF-8''{quote(raw)}.ifc"})
                 return
             data = self.server.workspace.post(self.path, command)
             if data is not None:

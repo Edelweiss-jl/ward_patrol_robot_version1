@@ -1,0 +1,3 @@
+# BIM 导出：地图草案 -> IFC4（IfcOpenShell，纯开源，无 Autodesk 依赖）
+# 注意：开源生态只能导出 IFC，无法生成 Autodesk 专有 .rvt；RVT 需在 Revit 中由 IFC 转换。
+ifcopenshell==0.9.0.post1

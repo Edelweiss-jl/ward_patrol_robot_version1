@@ -1482,6 +1482,12 @@ function showTaskRouteTooltip(pointer) {
   return true;
 }
 
+const fleetStatusLabels={moving:'行驶',waiting:'等待',servicing:'巡检',charging:'充电',
+  parked:'停放',returning:'回位',idle:'空闲'};
+function fleetLabel(robot) {
+  const label=fleetStatusLabels[robot.status];
+  return label?robot.id+'·'+label:robot.id;
+}
 function drawFleet(level,showLabels=true) {
   const parking=level.objects.filter(object=>object.kind==='parking');
   const robots=runningFleetOnFloor(level) ??
@@ -1541,8 +1547,8 @@ function drawFleet(level,showLabels=true) {
     drawVehicleCylinder(robot.xy,radius,color);
     if (showLabels) {
       const [x,y]=project3(...robot.xy,.45,projection);
-      ctx.fillStyle='#183442';
-      ctx.fillText(robot.id,x,y-radius*projection.scale-7);
+      ctx.fillStyle=robot.status==='waiting'?'#9a5b12':'#183442';
+      ctx.fillText(fleetLabel(robot),x,y-radius*projection.scale-7);
     }
   }
   ctx.restore();
@@ -1685,15 +1691,19 @@ draw = function() {
   ctx.fillStyle='#b5b6cb';ctx.fillRect(0,0,canvas.width,canvas.height);
   $('floorArea').textContent=`${f.width.toFixed(1)} × ${f.height.toFixed(1)} m · ${(f.width*f.height).toFixed(1)} m²`;
   const slab={x:0,y:0,width:f.width,height:f.height,rotation:0};
-  polygon(corners3({...slab,x:.3,y:-.35},-.12),'#777f9560');
-  block(slab,.15,['#d8e1e2','#a4b4b9','#b9c9cc'],-.15);
+  if(f.background){
+    polygon(corners3({...slab,x:.3,y:-.35},-.12),'#777f9560');
+    block(slab,.15,['#d8e1e2','#a4b4b9','#b9c9cc'],-.15);
+  }
   if(f.background) {
     if(backgroundUrl!==f.background.data){backgroundUrl=f.background.data;backgroundImage=new Image();backgroundImage.onload=draw;backgroundImage.src=backgroundUrl;}
     if(backgroundImage?.complete&&backgroundImage.naturalWidth){const [x,y]=point(f.background.x,f.background.y);ctx.save();ctx.globalAlpha=.35;ctx.transform(t.cosAz*t.scale,t.sinAz*t.sinEl*t.scale,-t.sinAz*t.scale,t.cosAz*t.sinEl*t.scale,x,y);const width=f.background.width_m;ctx.drawImage(backgroundImage,0,0,width,width*backgroundImage.height/backgroundImage.width);ctx.restore();}
   }
+  if(f.background){
   ctx.strokeStyle='#bdccce80';ctx.lineWidth=.5;
   for(let x=-f.width/2;x<=f.width/2;x+=1){ctx.beginPath();ctx.moveTo(...point(x,-f.height/2));ctx.lineTo(...point(x,f.height/2));ctx.stroke();}
   for(let y=-f.height/2;y<=f.height/2;y+=1){ctx.beginPath();ctx.moveTo(...point(-f.width/2,y));ctx.lineTo(...point(f.width/2,y));ctx.stroke();}
+  }
   for(const object of f.objects.filter(o=>!['wall','bed','furniture','door','elevator'].includes(o.kind))) {
     const colors={forbidden:'#d77e7e66',one_way:'#d4bc6d77',single_lane:'#9aa9d888',service:'#43ad83',parking:'#6d8fb7',waiting:'#c8ad5c',exit:'#6caeb566'};
     polygon(corners3(object,.02),colors[object.kind]||'#5aa597');

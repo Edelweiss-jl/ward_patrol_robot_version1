@@ -400,6 +400,87 @@ class Stage2Tests(unittest.TestCase):
             (folder/'snapshot.json').write_text(json.dumps(state), encoding='utf-8')
             self.assertEqual(Workspace(root).save_editor_task(duplicate)['status'], 'queued')
 
+    def test_rerun_requeues_finished_task_and_replays_every_bed(self):
+        """「重新执行」：本单结束后能重新排回队列，从第一床重跑，编号不变。"""
+        document = scene(3)
+        with tempfile.TemporaryDirectory() as root:
+            workspace = Workspace(root)
+            core = EditableRuntime(document, DEFAULT_MODELS, instances(1), output=Path(root)/'runs')
+            try:
+                core.started = False
+                data = dict(map_id=document['id'], request_id='c'*32, beds=['S0'], count=1, period=0,
+                            task=dict(service='dwell', priority=3, release=0, deadline=None))
+                record = workspace.save_editor_task(data)
+                core.submit({'action': 'resume'})
+                core.advance()
+                workspace.submit_queued_editor_tasks(core.snapshot(), core.submit)
+                for _ in range(6000):
+                    core.advance()
+                    if core.tasks and core.tasks[0].status == 'completed':
+                        break
+                self.assertEqual(core.tasks[0].status, 'completed')
+                first_finished = core.tasks[0].task_id
+                # 还在执行中的单子不能再排
+                running = type('Runner', (), {'snapshot': lambda self: dict(
+                    run_id=core.run_id, map_id=document['id'], map_version=document['version'], ended=False,
+                    tasks=[dict(task_id=first_finished, bed_id='S0', status='assigned')],
+                    task_specs={first_finished: dict(patrol_id=record['id'])})})()
+                stored = workspace._task_records()
+                stored[record['id']].update(status='published', run_id=core.run_id)
+                workspace._write_json(workspace.task_queue_path, stored)
+                with self.assertRaisesRegex(ValueError, '执行中'):
+                    workspace.rerun_editor_task(record, running)
+                # 全部床位到达终态后即可重跑
+                stored = workspace._task_records()
+                stored[record['id']].update(status='published', run_id=core.run_id,
+                                            retained_visit_states={'0': 'completed'})
+                workspace._write_json(workspace.task_queue_path, stored)
+                result = workspace.rerun_editor_task(record, core)
+                self.assertTrue(result['rerun'])
+                self.assertEqual(result['id'], record['id'])
+                self.assertEqual(result['beds'], 1)
+                queued = workspace.editor_tasks(document['id'], core)[0]
+                self.assertEqual(queued['status'], 'queued')
+                self.assertNotIn('retained_visit_states', queued, '重跑必须清掉旧断点，从第一床重来')
+                self.assertEqual(queued['rerun_count'], 1)
+                # 重新排进当前巡查：会新建一次床位访问，旧记录不影响
+                workspace.submit_queued_editor_tasks(core.snapshot(), core.submit)
+                core.advance()
+                replays = [task for task in core.tasks
+                           if str(core.task_specs[task.task_id].get('patrol_id', '')).split('#')[0] == record['id']]
+                self.assertEqual(len(replays), 2, '重跑应当再排一次同样的床位')
+                self.assertEqual(replays[-1].task_id != first_finished, True)
+                self.assertEqual(core.task_specs[replays[-1].task_id]['patrol_id'], record['id']+'#1')
+                # 已归档的任务不允许重跑
+                stored = workspace._task_records()
+                stored[record['id']].update(status='published', archived=True)
+                workspace._write_json(workspace.task_queue_path, stored)
+                with self.assertRaisesRegex(ValueError, '已归档'):
+                    workspace.rerun_editor_task(record, core)
+            finally:
+                core.close()
+
+    def test_rerun_rejects_task_from_another_map(self):
+        with tempfile.TemporaryDirectory() as root:
+            workspace = Workspace(root)
+            document = scene(3)
+            record = workspace.save_editor_task(dict(map_id=document['id'], request_id='f'*32,
+                                                     beds=['S0'], count=1, period=0))
+            runner = type('Runner', (), {'snapshot': lambda self: dict(
+                run_id='e'*32, map_id='corridor', map_version=1, ended=False)})()
+            with self.assertRaisesRegex(ValueError, '另一张地图'):
+                workspace.rerun_editor_task(record, runner)
+            # 没有进行中的巡查时不再报错：排进「待分配」，等下次准备巡查时执行。
+            stored = workspace._task_records()
+            stored[record['id']].update(status='published', run_id='d' * 32)
+            workspace._write_json(workspace.task_queue_path, stored)
+            runner = type('Runner', (), {'snapshot': lambda self: dict(ended=True)})()
+            result = workspace.rerun_editor_task(record, runner)
+            self.assertTrue(result['pending_run'])
+            queued = workspace.editor_tasks(document['id'], runner)[0]
+            self.assertEqual(queued['status'], 'queued')
+            self.assertEqual(queued['rerun_count'], 1)
+
     def test_archive_published_task_when_all_visits_have_ended(self):
         with tempfile.TemporaryDirectory() as root:
             workspace = Workspace(root)

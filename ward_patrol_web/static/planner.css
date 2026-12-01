@@ -1,0 +1,72 @@
+/* D* Lite 演示页：沿用 console.css 的配色与卡片风格，只补布局细节。 */
+.planner main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+}
+
+.planner .board { background: #fff; }
+.planner .canvas-wrap { overflow: hidden; border: 1px solid var(--line); border-radius: 9px; }
+.planner canvas { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; }
+
+.planner .legend {
+  display: flex; flex-wrap: wrap; gap: 8px 16px;
+  margin-top: 10px; color: #4b6470; font-size: 12px;
+}
+.planner .legend .hint { color: #7d949d; }
+.planner .swatch {
+  display: inline-block; width: 11px; height: 11px; margin-right: 5px;
+  border: 1px solid #b9cbd0; border-radius: 3px; vertical-align: -1px;
+}
+.planner .swatch.free { background: #fbfdfe; }
+.planner .swatch.block { background: #294b56; }
+.planner .swatch.path { background: #1a8f83; }
+.planner .swatch.start { background: #2f7d4f; border-radius: 50%; }
+.planner .swatch.goal { background: #c4553f; border-radius: 50%; }
+.planner .swatch.robot { background: #fff; border: 2px solid #116c65; border-radius: 50%; }
+
+.planner aside { display: grid; gap: 14px; align-content: start; }
+.planner aside section { background: #fff; }
+.planner .field {
+  display: grid; gap: 4px; margin-bottom: 10px;
+  font-size: 12px; color: #4b6470;
+}
+.planner select { padding: 6px 8px; background: #fff; }
+
+.planner .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.planner .buttons button { padding: 8px 6px; }
+.planner .buttons button.ghost { color: var(--teal); border-style: dashed; }
+.planner .buttons button.ghost[aria-pressed="true"] {
+  background: #e4f1ee; border-style: solid; border-color: var(--teal); font-weight: 600;
+}
+.planner .buttons button:disabled { background: #f4f7f8; }
+.planner .note { margin: 10px 0 0; color: #6c838c; font-size: 12px; line-height: 1.55; }
+
+.planner table.metrics { width: 100%; border-collapse: collapse; font-size: 13px; }
+.planner table.metrics th {
+  width: 46%; text-align: left; font-weight: 500; color: #526872;
+  padding: 6px 0; border-bottom: 1px solid #edf2f3;
+}
+.planner table.metrics td {
+  padding: 6px 0; text-align: right; border-bottom: 1px solid #edf2f3;
+  font-weight: 600; color: #17323f;
+}
+.planner table.metrics td.good { color: #17795f; }
+.planner table.metrics td.warn { color: #b4531f; }
+
+.planner .log {
+  margin: 0; padding-left: 18px; max-height: 190px; overflow: auto;
+  font-size: 12px; color: #41585f;
+}
+.planner .log li { margin: 0 0 5px; line-height: 1.45; }
+.planner .log li strong { color: var(--teal); font-weight: 600; }
+
+#status {
+  padding: 9px clamp(14px, 2vw, 32px);
+  background: #e1eeeb; color: #24514f; font-size: 13px;
+}
+#status.error { background: #fbeae4; color: #9c3d21; }
+
+@media (max-width: 900px) {
+  .planner main { grid-template-columns: minmax(0, 1fr); }
+}

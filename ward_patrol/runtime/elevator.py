@@ -255,6 +255,11 @@ class ElevatorExecution:
             self.route_actions[robot.robot_id] = list(actions[1:])
         else:
             self.route_actions.pop(robot.robot_id,None)
+        # 执行路径改用 D* Lite（若运行时装配了该模块）：让增量重规划的搜索状态
+        # 在出发前就是热的。调度估算仍用 A*，估算与执行互不影响。
+        refine = getattr(self,'dstar_refine_leg',None)
+        if refine is not None:
+            refine(robot)
 
     def elevator_event(self, event, lift, request=None, **fields):
         fields.setdefault('elevator_name',lift.name or lift.identity)

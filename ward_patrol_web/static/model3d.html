@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D 场景预览 · 病区巡查工作台</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef2f5;color:#233747;font:14px 'Segoe UI',sans-serif}
+header{background:#153b4b;color:white;padding:12px 22px;display:flex;gap:16px;align-items:center}
+header h1{font-size:18px;margin:0}
+header a{color:white}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#fff;border-bottom:1px solid #d6e2e5}
+.toolbar label{display:inline-flex;gap:6px;align-items:center}
+button,select,input{font:inherit;padding:6px 10px;border:1px solid #bccbd1;border-radius:5px;background:white}
+button{cursor:pointer}button:hover{background:#e2f1ef}
+button.primary{background:#167364;color:white;border-color:#167364}
+#stage{position:absolute;top:64px;left:0;right:0;bottom:0}
+#stage canvas{display:block}
+#hint{position:absolute;left:16px;bottom:14px;background:#fffffff0;border:1px solid #d6e2e5;border-radius:6px;padding:7px 10px;font-size:12px;color:#51676f;max-width:340px}
+#notice{position:absolute;right:16px;top:16px;background:#fff8dd;border:1px solid #e8ce78;border-radius:6px;padding:9px 12px;font-size:13px;color:#654816;max-width:300px;white-space:pre-wrap}
+#notice:empty{display:none}
+.muted{color:#667d89;font-size:12px}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/vendor/three.module.js",
+    "three/addons/controls/OrbitControls.js": "/vendor/OrbitControls.js"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <h1>3D 场景预览</h1>
+  <span class="muted" id="mapTitle">未加载地图</span>
+  <span style="margin-left:auto"><a href="/editor">返回工作台 ↗</a></span>
+</header>
+<div class="toolbar">
+  <label>地图
+    <select id="mapSelect"></select>
+  </label>
+  <label>楼层
+    <select id="floorSelect"><option value="__all__">整栋楼</option></select>
+  </label>
+  <label>整体缩放 <input id="scaleInput" type="number" min="0.1" max="3" step="0.05" value="1"></label>
+  <button id="resetView" type="button">复位视角</button>
+  <button id="toggleRoof" type="button" aria-pressed="true">显示/隐藏顶板</button>
+  <span class="muted">左键旋转 · 右键平移 · 滚轮缩放</span>
+</div>
+<div id="stage"></div>
+<div id="hint">拖拽旋转查看病区 3D 布局；墙体、病床、家具按平面图位置拉伸生成。</div>
+<div id="notice"></div>
+<script type="module" src="/model3d.js"></script>
+</body>
+</html>

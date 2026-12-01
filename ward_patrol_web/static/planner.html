@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>D* Lite 动态避障规划</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/console.css">
+<link rel="stylesheet" href="/planner.css">
+<body class="planner">
+<header>
+  <h1>D* Lite 动态避障路径规划</h1>
+  <a href="/">巡查工作台</a>
+  <a href="/editor">地图编辑</a>
+</header>
+<div id="status">正在加载场景…</div>
+
+<main>
+  <section class="board">
+    <div class="canvas-wrap"><canvas id="grid" width="900" height="620"></canvas></div>
+    <div class="legend">
+      <span><i class="swatch free"></i>可通行</span>
+      <span><i class="swatch block"></i>障碍</span>
+      <span><i class="swatch path"></i>D* Lite 路径</span>
+      <span><i class="swatch start"></i>起点</span>
+      <span><i class="swatch goal"></i>终点</span>
+      <span><i class="swatch robot"></i>机器人</span>
+      <span class="hint">画布上拖动可连续涂障碍；按住 Shift 拖动为擦除</span>
+    </div>
+  </section>
+
+  <aside>
+    <section>
+      <h2>场景</h2>
+      <label class="field">地图来源
+        <select id="source">
+          <option value="demo" selected>内置演示病区</option>
+          <option value="map">现有地图库</option>
+        </select>
+      </label>
+      <div id="map-options" hidden>
+        <label class="field">地图
+          <select id="map-id"></select>
+        </label>
+        <label class="field">楼层
+          <select id="floor-id"></select>
+        </label>
+        <label class="field">分辨率（米/格）
+          <select id="resolution">
+            <option value="0.3">0.30（粗，快）</option>
+            <option value="0.25" selected>0.25</option>
+            <option value="0.2">0.20</option>
+            <option value="0.15">0.15（细，慢）</option>
+          </select>
+        </label>
+        <label class="field">车型（影响绕障安全距离）
+          <select id="model-id"></select>
+        </label>
+      </div>
+      <button id="load" class="primary">加载并重新规划</button>
+    </section>
+
+    <section>
+      <h2>机器人行进</h2>
+      <label class="field">画布工具
+        <select id="tool">
+          <option value="obstacle" selected>放置障碍（拖动连续涂）</option>
+          <option value="erase">擦除障碍</option>
+          <option value="start">设起点（松开后重新规划）</option>
+          <option value="goal">设终点（松开后重新规划）</option>
+        </select>
+      </label>
+      <div class="buttons">
+        <button id="step">单步前进</button>
+        <button id="cruise">连续巡航</button>
+        <button id="random-obstacle">前方随机出现障碍</button>
+        <button id="reset">重置场景</button>
+        <button id="compare-toggle" class="ghost" aria-pressed="false">开启 A* 对照</button>
+      </div>
+      <p class="note">机器人沿当前路径一格格前进；每次前进只做增量更新，不重新搜索整张地图。</p>
+    </section>
+
+    <section>
+      <h2>增量重规划指标</h2>
+      <table class="metrics">
+        <tr><th>本次扩展节点</th><td id="m-expanded">—</td></tr>
+        <tr><th>其中：前进 / 障碍</th><td id="m-split">—</td></tr>
+        <tr><th>重规划耗时</th><td id="m-ms">—</td></tr>
+        <tr><th>重规划次数</th><td id="m-replans">—</td></tr>
+        <tr><th>路径长度</th><td id="m-path">—</td></tr>
+        <tr><th>状态</th><td id="m-state">—</td></tr>
+        <tr id="row-baseline" hidden><th>A* 全图重搜</th><td id="m-astar">—</td></tr>
+        <tr id="row-saving" hidden><th>少扩展</th><td id="m-saving">—</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>操作记录</h2>
+      <ol id="log" class="log"></ol>
+    </section>
+  </aside>
+</main>
+
+<script src="/planner.js"></script>
+</html>

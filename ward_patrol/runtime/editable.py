@@ -319,10 +319,13 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
         total = 0
         for record in records:
             source_id = record.get('id') if command['action'] == 'publish_patrols' else None
-            if source_id and source_id in existing:
+            # 重新执行会带一个显式的 patrol_id（`编号#2` 这种）：同一次巡查里允许
+            # 同一份任务再排一轮，靠代号区分"这一轮"和"上一轮"。
+            patrol_key = (record.get('patrol_id') or source_id) if source_id else None
+            if patrol_key and patrol_key in existing:
                 continue
-            if source_id:
-                existing.add(source_id)
+            if patrol_key:
+                existing.add(patrol_key)
             normalized = normalize_patrol_fields(record)
             beds, count, period = normalized['beds'], normalized['count'], normalized['period']
             size = count * len(beds)
@@ -348,7 +351,7 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
                         and not any(len(lift.landings)>1 for lift in self.elevators.values())):
                     raise ValueError('指定车辆无法覆盖所选楼层，请改用自动分配')
                 visits.append((index,bed,spec))
-            plan.append((source_id, record.get('display_number') if source_id else None,
+            plan.append((patrol_key, record.get('display_number') if source_id else None,
                          len(beds), visits, count, period))
 
         for source_id, display_number, width, visits, count, period in plan:
@@ -545,6 +548,8 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
         self.velocities[robot.robot_id]=0
         self.lidars[robot.robot_id].blocked_since = None
         self.lidars[robot.robot_id].replan_goal = None
+        self.lidars[robot.robot_id].stuck_since = None
+        self.lidars[robot.robot_id].escape_count = 0
 
     def receipt(self, message):
         super().receipt(message)
@@ -598,16 +603,33 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
         self.move_robot(robot,task)
 
     def move_robot(self, robot, task):
-        while robot.path and math.dist(robot.xy,robot.path[0])<1e-6:
+        # 2 cm 以内（且不是最后一个路点）视为已到达。不能只认 1e-6：规划出的
+        # 折线首点是车辆坐标四舍五入到 4 位小数后的值，与真实位置差几十微米，
+        # 这时 atan2(极小 dx, 极小 dy) 会给出完全错误的方向，车就原地掉头打转。
+        # 最后一个路点要留着：到达判定用的是 dist(task.goal) < .01。
+        while len(robot.path)>1 and math.dist(robot.xy,robot.path[0])<.02:
             robot.path.pop(0)
         if not robot.path:
+            # 有任务却没有可执行路径 = 真的走不了；状态要如实显示"等待"，
+            # 不能停在"行驶中 + 速度 0"上让人以为车卡死了。
+            self.perception_note_motion(robot,0.)
+            if task is not None and robot.status=='moving':
+                robot.status='waiting'
             return
         instance = self.robot_instances[robot.robot_id]
         model = self.models[instance['model_id']]
         target = robot.path[0]
         distance = math.dist(robot.xy,target)
-        heading = math.atan2(target[1]-robot.xy[1],target[0]-robot.xy[0])
+        if distance<=1e-9:
+            # 已经站在这个路点上了：直接把它消掉，避免 0/0
+            robot.path.pop(0)
+            self.perception_note_motion(robot,0.)
+            return
         current = self.headings[robot.robot_id]
+        # 已经贴到最后一个路点上时不再重算朝向：几毫米的偏移算出来的角度
+        # 没有意义，只会让车原地转圈。
+        heading = (math.atan2(target[1]-robot.xy[1],target[0]-robot.xy[0])
+                   if distance>=.02 else current)
         delta = (heading-current+math.pi)%(2*math.pi)-math.pi
         turn = min(abs(delta),model['angular_speed']*DT)
         self.headings[robot.robot_id]=current+math.copysign(turn,delta)
@@ -620,6 +642,14 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
         change=(model['acceleration'] if desired>speed else model['deceleration'])*DT
         speed=max(0,speed+max(-change,min(change,desired-speed)))
         step=min(distance,speed*DT)
+        if step<=1e-9:
+            # 速度为 0（比如测距判定前方堵塞）时一步也没挪：不要写成"行驶中"，
+            # 否则界面会显示"状态行驶中、速度 0"，看起来就是车坏了。
+            self.velocities[robot.robot_id]=0
+            self.perception_note_motion(robot,0.)
+            if task is not None and robot.status=='moving':
+                robot.status='waiting'
+            return
         position=tuple(robot.xy[k]+(target[k]-robot.xy[k])*step/distance for k in (0,1))
         safe=self.planners[robot.robot_id].segment(robot.xy,position)
         floor_id = self.robot_floors[robot.robot_id]
@@ -631,6 +661,7 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
             safe=self.dynamic_safety_clear(robot,task,position)
         if not safe:
             self.velocities[robot.robot_id]=0
+            self.perception_note_motion(robot,0.)
             if robot.status!='waiting':
                 self.emit('robot_wait',robot,task,reason='车型几何或其他车辆占用阻止本步移动')
             robot.status='waiting'
@@ -640,6 +671,7 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
         robot.status='returning' if robot.robot_id in self.parking_moves else 'moving'
         robot.xy=position
         robot.distance+=step
+        self.perception_note_motion(robot,step)
         self.velocities[robot.robot_id]=0 if step>=distance-1e-9 else speed
         self.place_robot(robot,position,self.floor_z[floor_id])
         self.update_passage_occupancy(robot,task)
@@ -684,6 +716,8 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
                                     for data in self.scene_obstacles.values()]
         state['road_closures']=list(self.road_closures.values())
         state['perception_metrics']=deepcopy(self.perception_metrics)
+        if hasattr(self,'dstar_metrics'):
+            state['dstar_metrics']=deepcopy(self.dstar_metrics)
         state['blockage_reports']=deepcopy(self.observed_blockages)
         for robot, actual in zip(state['robots'], self.robots):
             instance=self.robot_instances[robot['id']]

@@ -78,19 +78,32 @@
 .task-queue li p{margin:4px 0}
 .task-queue .bar{margin:4px 0 0}
 .task-queue .delete-task{color:#a03c38}
+.task-queue .rerun-task{color:#1d5f4a}
+.task-queue .rerun-task:disabled{color:#8b9aa1}
 .task-queue summary,#taskNotes{overflow-wrap:anywhere}
 .task-detail-fields{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 10px;margin:10px 0}
 .task-detail-fields dt{color:#526873}
 .task-detail-fields dd{margin:0;overflow-wrap:anywhere}
 #addTaskBed label{flex-wrap:wrap}
 #taskBedNumber{max-width:100%}
+
+.plan-setup{border:1px solid #d2dee0;border-radius:10px;padding:10px 12px;margin:8px 0;background:#fbfdfc}
+.plan-setup legend{font-weight:700;font-size:14px;padding:0 4px}
+.plan-step{display:flex;gap:10px;align-items:flex-start;margin:8px 0}
+.plan-step-no{flex:0 0 22px;height:22px;border-radius:50%;background:#167364;color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:2px}
+.plan-step-body{flex:1;min-width:0}
+.plan-step-body .bar{margin:4px 0}
+.plan-status{font-size:12px;color:#51716b;margin:4px 0 0}
+.plan-status.muted{color:#667d89}
+.plan-links{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px;padding-top:8px;border-top:1px dashed #d2dee0}
+.plan-links .muted{margin-right:4px}
 </style>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/console.css">
 <link rel="stylesheet" href="/workbench.css">
 <body class="workbench">
 <a class="skip-link" href="#workspaceMain">跳到工作区</a>
-<header><h1>病区巡查工作台</h1><div class="header-actions"><button id="openGuide" type="button">使用引导</button><a id="bedCensusLink" href="/beds">床位管理</a><a href="/monitor">简易监控 ↗</a></div></header>
+<header><h1>病区巡查工作台</h1><div class="header-actions"><button id="openGuide" type="button">使用引导</button><a id="bedCensusLink" href="/beds">床位管理</a><a href="/monitor">简易监控 ↗</a><a href="/planner">D* Lite 规划 ↗</a></div></header>
 <div class="app-shell">
 <nav class="workspace-nav" aria-label="工作台导航">
 <p class="nav-caption">工作流程</p>
@@ -112,7 +125,7 @@
 <section id="mapCanvasPanel"><div class="bar" id="mapDocumentBar">
   <div class="map-document-group" id="templateMapControls"><label for="mapTemplateList">地图模板</label><select id="mapTemplateList" disabled></select><button id="useMapTemplate" type="button" disabled>从此模板建图</button></div>
   <div class="map-document-group"><label for="mapList">已保存地图</label><select id="mapList" disabled></select><button id="openMapManager" type="button" aria-haspopup="dialog" aria-controls="mapBatchManager" disabled>批量管理地图</button><button id="saveMap" class="primary">保存新版本</button></div>
-  <button type="button" id="renameMap" disabled aria-controls="mapNameForm" aria-expanded="false">改名</button><button id="blank">空白地图</button><button id="exportMap">导出地图</button><label>导入 <input id="importMap" type="file" accept="application/json" style="width:170px"></label>
+  <button type="button" id="renameMap" disabled aria-controls="mapNameForm" aria-expanded="false">改名</button><button id="blank">空白地图</button><button id="exportMap">导出地图</button><button id="exportIfc">导出 IFC</button><a href="/model3d" target="_blank">3D 场景 ↗</a><label>导入 <input id="importMap" type="file" accept="application/json" style="width:170px"></label>
 </div>
 <dialog id="mapBatchManager" class="map-manager" aria-labelledby="mapBatchTitle">
   <div class="map-batch-heading">
@@ -198,7 +211,49 @@
 </div>
 </div>
 <p id="wallStatus" class="wall-status" role="status"></p><p id="viewportHelp" class="muted viewport-help">左键编辑物件。点「移动画布」后可拖动平移。</p>
-<div><label>底图 <input id="background" type="file" accept="image/*" style="width:190px"></label><label>标定距离 m <input id="calibrationDistance" type="number" value="5" min="0.01"></label><button id="calibrate">依次点底图上两点标定</button><button id="clearBackground">清除底图</button></div>
+<fieldset class="plan-setup">
+<legend>底图建模</legend>
+<div class="plan-step">
+<span class="plan-step-no">1</span>
+<div class="plan-step-body">
+<div class="bar">
+<button id="pickBackground" class="primary" type="button">选择底图…</button>
+<input id="background" type="file" accept="image/png,image/jpeg,image/bmp,image/webp,image/gif,image/tiff,.png,.jpg,.jpeg,.bmp,.webp,.gif,.tif,.tiff,.jfif" hidden>
+<span id="bgName" class="muted">未选择图片</span>
+</div>
+<p id="bgStatus" class="plan-status muted">尚未选择底图</p>
+</div>
+</div>
+<div class="plan-step">
+<span class="plan-step-no">2</span>
+<div class="plan-step-body">
+<div class="bar">
+<label>标定距离 m <input id="calibrationDistance" type="number" value="5" min="0.01"></label>
+<button id="calibrate" type="button">依次点底图上两点标定</button>
+<button id="clearBackground" type="button">清除底图</button>
+</div>
+<p class="muted">更换底图会按新图重新识别并替换本层物件；两点标定用于校正底图比例。</p>
+</div>
+</div>
+<div class="plan-step">
+<span class="plan-step-no">3</span>
+<div class="plan-step-body">
+<div class="bar">
+<label><input id="useDetect" type="checkbox" checked> 深度学习识别</label>
+<label><input id="useCloudVLM" type="checkbox"> 云端视觉模型(豆包)</label>
+<button id="extractPlan" class="primary" type="button">开始建模</button>
+</div>
+<p id="extractStatus" class="plan-status muted">选择底图后可开始建模，结果回填到当前楼层。</p>
+</div>
+</div>
+<div class="plan-links">
+<span class="muted">建模结果关联：</span>
+<button id="linkSaveMap" type="button">保存新版本</button>
+<button id="linkExportIfc" type="button">导出 IFC</button>
+<a href="/model3d" target="_blank">3D 场景 ↗</a>
+<button id="linkNextFleet" type="button">下一步：车队配置 →</button>
+</div>
+</fieldset>
 </section>
 <section id="runtimePanel"><h2>巡查状态</h2><div class="bar" id="runtimeActions"><button id="preview">车型通行预览</button><button id="start" class="primary">准备巡查</button><button id="pause">暂停</button><button id="resume">继续</button><button id="endRun" type="button" disabled>结束</button><label>倍速 <select id="speed"><option>1</option><option>2</option><option>4</option><option>8</option></select></label></div><div id="runtime" class="status"></div><p id="fleetBattery" class="muted"></p><p id="chargingStatus" class="muted"></p><p id="floorCoverage" class="muted"></p><pre id="previewResult"></pre><details id="eventDetails"><summary>事件记录与导出</summary><pre id="events"></pre><a href="/api/csv/events" download="events.csv">下载当前运行事件 CSV</a></details></section>
 <section id="replayPanel"><h2>选择历史运行</h2><p class="muted">加载后可切换楼层、拖动时间轴查看当时的车辆和任务。离开回放分区会返回实时地图。</p><label for="runs">运行记录</label><select id="runs"></select><label class="muted"><input id="replayIncludeEmpty" type="checkbox"> 包含未开始的记录</label><p id="replayRecordsStatus" class="muted" role="status"></p><button id="refreshRuns">刷新记录</button><button id="loadReplay">加载回放</button><button id="exitReplay">返回实时</button><label class="replay-time-label" for="replaySlider">回放时间轴</label><input id="replaySlider" type="range" min="0" max="0" value="0"><div id="replayInfo" role="status"></div></section>
@@ -241,12 +296,15 @@
 <label>车辆 <select id="perceptionRobot"></select></label></div>
 <p id="perceptionStatus" class="status"></p>
 <div id="obstacleControls">
-<div class="bar"><label>编号 <input id="sceneObstacleId" class="short" value="cart-1" maxlength="32"></label>
-<label>类型 <select id="sceneObstacleKind"><option value="cart">推车</option><option value="person">行人</option><option value="closure">管理封路</option></select></label>
+<div class="bar"><label>编号 <select id="sceneObstaclePick" aria-label="选择已设置的障碍编号"></select></label>
+<button id="newSceneObstacleId" type="button" aria-pressed="false">新建编号</button></div>
+<div class="bar"><label>当前编号 <input id="sceneObstacleId" class="short" value="cart-1" maxlength="32" aria-label="障碍编号"></label>
+<label>类型 <select id="sceneObstacleKind"><option value="cart">小推车</option><option value="person">行人</option><option value="closure">管理封路</option></select></label>
 <button id="pickObstaclePosition" aria-pressed="false" type="button">从画布取位置</button></div>
 <div class="bar"><label>X（米） <input id="sceneObstacleX" type="number" step="any"></label><label>Y（米） <input id="sceneObstacleY" type="number" step="any"></label></div>
 <div class="bar" id="sceneExtra" hidden><label id="sceneExtraXLabel" for="sceneExtraX"></label><input id="sceneExtraX" type="number" step="any">
 <label id="sceneExtraYLabel" for="sceneExtraY"></label><input id="sceneExtraY" type="number" step="any"></div>
+<p id="sceneObstacleHint" class="muted"></p>
 <button id="saveSceneObstacle" type="button">添加或移动</button> <button id="removeSceneObstacle" type="button">移除</button>
 <p id="sceneObstacleResult" role="status"></p>
 </div>

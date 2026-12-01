@@ -177,7 +177,18 @@ def validate(document):
                 extent_y=(abs(math.sin(angle))*obj['width']+abs(math.cos(angle))*obj['height'])/2
                 attached_elevator = obj['kind']=='elevator' and obj.get('wall_id')
                 tolerance=.2 if obj['kind']=='wall' or attached_elevator else 1e-6
-                if abs(obj['x'])+extent_x>floor['width']/2+tolerance or abs(obj['y'])+extent_y>floor['height']/2+tolerance:
+                if has_outline(floor):
+                    if obj['kind']=='wall' or attached_elevator:
+                        # 外墙中心线贴边，按中心 + 贴边容差判定，不要求墙身四角都在轮廓内。
+                        out_of_bounds = not floor_contains(floor, obj['x'], obj['y'], tolerance=tolerance)
+                    else:
+                        outline_corners = [(obj['x']+sx*extent_x, obj['y']+sy*extent_y)
+                                           for sx in (-1, 1) for sy in (-1, 1)]
+                        out_of_bounds = any(not floor_contains(floor, px, py) for px, py in outline_corners)
+                else:
+                    out_of_bounds = abs(obj['x'])+extent_x>floor['width']/2+tolerance or \
+                                    abs(obj['y'])+extent_y>floor['height']/2+tolerance
+                if out_of_bounds:
                     geometry.append(f"{obj['id']} 几何轮廓超出楼层边界")
                 if obj['kind'] == 'door' or attached_elevator:
                     wall = by_id[obj['wall_id']]
@@ -195,7 +206,9 @@ def validate(document):
                         if max(interval[0], previous[0]) < min(interval[1], previous[1]):
                             geometry.append(f"{obj['id']} 与已有门洞或电梯入口重叠")
                     door_intervals[wall['id']].append(interval)
-                if abs(obj['x']) > floor['width']/2 or abs(obj['y']) > floor['height']/2:
+                center_out = (not floor_contains(floor, obj['x'], obj['y'], tolerance=.05)) if has_outline(floor) \
+                    else (abs(obj['x']) > floor['width']/2 or abs(obj['y']) > floor['height']/2)
+                if center_out:
                     geometry.append(f"{obj['id']} 中心超出楼层边界")
     if not structure and not geometry:
         for floor in document['floors']:
@@ -242,6 +255,71 @@ def local_point(point, rectangle):
     angle = math.radians(rectangle.get('rotation', 0))
     dx, dy = point[0]-rectangle['x'], point[1]-rectangle['y']
     return dx*math.cos(angle)+dy*math.sin(angle), -dx*math.sin(angle)+dy*math.cos(angle)
+
+
+def has_outline(floor):
+    outline = floor.get('outline')
+    return isinstance(outline, list) and len(outline) >= 3
+
+
+def floor_outline(floor):
+    """地面外轮廓顶点（中心坐标系）；未定义 outline 时回退矩形四角。"""
+    outline = floor.get('outline')
+    if isinstance(outline, list) and len(outline) >= 3:
+        try:
+            return [[float(x), float(y)] for x, y in outline]
+        except (TypeError, ValueError):
+            pass
+    w, h = floor['width'] / 2, floor['height'] / 2
+    return [[-w, -h], [w, -h], [w, h], [-w, h]]
+
+
+def point_in_polygon(x, y, polygon):
+    inside = False
+    n = len(polygon)
+    j = n - 1
+    for i in range(n):
+        xi, yi = polygon[i]
+        xj, yj = polygon[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi + 1e-15) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _segment_distance(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    denom = dx * dx + dy * dy
+    if denom <= 1e-18:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / denom))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def floor_contains(floor, x, y, radius=0.0, tolerance=0.0):
+    """点（带机器人半径）是否落在地面轮廓内；无 outline 时等价原矩形判定。
+
+    tolerance 为贴边容差：落在轮廓线外但距边界不超过 tolerance 也算在内，
+    供外墙中心线贴边时使用；规划避让不传该值，保持严格内缩。
+    """
+    if not has_outline(floor):
+        return abs(x) + radius <= floor['width'] / 2 + tolerance + 1e-9 and \
+               abs(y) + radius <= floor['height'] / 2 + tolerance + 1e-9
+    polygon = floor_outline(floor)
+    n = len(polygon)
+    inside = point_in_polygon(x, y, polygon)
+    if not inside and tolerance > 0:
+        inside = any(_segment_distance(x, y, *polygon[i], *polygon[(i + 1) % n]) <= tolerance + 1e-9
+                     for i in range(n))
+    if not inside:
+        return False
+    if radius > 0:
+        for i in range(n):
+            ax, ay = polygon[i]
+            bx, by = polygon[(i + 1) % n]
+            if _segment_distance(x, y, ax, ay, bx, by) < radius - 1e-9:
+                return False
+    return True
 
 
 def compile_floor(floor):
@@ -453,6 +531,7 @@ class MapStore:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
+        self._list_cache = {}
         self.status_path = self.root/'map-status.json'
         self._remove_deleted_files(self._statuses())
 
@@ -549,10 +628,51 @@ class MapStore:
             if status == 'active' or (include_archived and status == 'archived'):
                 yield path, status
 
+    def _signature(self, include_archived, names=False):
+        """版本目录的"指纹"：文件集合 + 每个文件的 mtime/size。
+
+        每次请求都把所有地图 JSON 重新解析一遍太贵（13 个版本约 600 KB，
+        json 解析 50 ms 以上），而这些文件只在保存时才会变化，所以按指纹
+        缓存解析结果，指纹没变就直接复用。
+        """
+        entries = []
+        for path, status in self._versions(include_archived):
+            try:
+                info = path.stat()
+            except OSError:
+                return None
+            entries.append((str(path), info.st_mtime_ns, info.st_size, status))
+            if names:
+                name_path = path.with_suffix('.name')
+                try:
+                    name_info = name_path.stat()
+                except OSError:
+                    entries.append((str(name_path), 0, 0, None))
+                else:
+                    entries.append((str(name_path), name_info.st_mtime_ns, name_info.st_size, None))
+        return tuple(entries)
+
+    def _cached(self, include_archived, names):
+        signature = self._signature(include_archived, names)
+        if signature is None:
+            return None
+        key = (bool(include_archived), bool(names))
+        hit = self._list_cache.get(key)
+        if hit is not None and hit[0] == signature:
+            return hit[1]
+        documents = [self._read_named_version(path) if names else json.loads(path.read_text(encoding='utf-8'))
+                     for path, _ in self._versions(include_archived)]
+        self._list_cache[key] = (signature, documents)
+        return documents
+
     def list(self, include_archived=False):
         with self.lock:
-            return [json.loads(path.read_text(encoding='utf-8'))
-                    for path, _ in self._versions(include_archived)]
+            documents = self._cached(include_archived, False)
+            if documents is None:
+                return [json.loads(path.read_text(encoding='utf-8'))
+                        for path, _ in self._versions(include_archived)]
+            # 只做顶层浅拷贝：调用方都是只读的，真要改文档的入口会自己 deepcopy
+            return [dict(document) for document in documents]
 
     @staticmethod
     def _read_named_version(path):
@@ -564,7 +684,15 @@ class MapStore:
 
     def list_with_names(self):
         with self.lock:
-            return [self._read_named_version(path) for path, _ in self._versions(False)]
+            documents = self._cached(False, True)
+            if documents is None:
+                return [self._read_named_version(path) for path, _ in self._versions(False)]
+            return [dict(document) for document in documents]
+
+    def forget_cache(self):
+        """外部直接改写了地图文件后调用；平时靠 mtime 指纹自动失效。"""
+        with self.lock:
+            self._list_cache.clear()
 
     def catalog(self):
         with self.lock:
