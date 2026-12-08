@@ -13,6 +13,21 @@
 .orbit-handle:active{cursor:grabbing}
 .orbit-handle span{font-size:16px}
 .viewport-help{margin:6px 0}
+#astarDemo{width:min(1100px,calc(100vw - 28px));max-height:92dvh;padding:16px;color:#233747;border:1px solid #c7d6df;border-radius:12px}
+#astarDemo::backdrop{background:#122b3d8f}
+.astar-header,.astar-toolbar,.astar-legend{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.astar-header{justify-content:space-between;margin-bottom:8px}
+.astar-header h2{margin:0}
+.astar-toolbar{padding:6px 0}
+.astar-toolbar select{max-width:190px}
+.astar-canvas{display:block;width:100%;height:auto;aspect-ratio:900 / 460;border-radius:6px}
+.astar-summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 16px;margin-top:8px}
+.astar-legend{font-size:13px}
+.astar-legend span{display:inline-flex;align-items:center;gap:5px}
+.astar-legend i{display:inline-block;width:13px;height:13px;border-radius:2px;background:var(--swatch);border:1px solid #17354230}
+#astarCosts{margin:0;font-variant-numeric:tabular-nums;font-weight:600}
+#astarStatus{margin:8px 0 0;min-height:1.5em}
+@media(max-width:660px){.astar-summary{grid-template-columns:1fr}.astar-toolbar label{max-width:100%}}
 #catalog{position:static;padding:6px;gap:5px}
 .item-card{flex-basis:76px;padding:4px 2px;gap:2px;font-size:12px}
 .item-card canvas{width:45px;height:37px}
@@ -170,7 +185,7 @@
 <p class="muted">将物品卡片拖到画布。门拖到墙上会自动开口；病床自带床旁服务点。选中物品可拖动，拖右下角调整大小，拖上方圆点旋转。</p>
 <div class="floor-toolbar">
 <div id="floorTabs" class="floor-tabs" role="group" aria-label="选择楼层"></div>
-<div class="floor-actions"><button id="buildingView" type="button" aria-pressed="false" aria-controls="canvas">查看整栋楼</button><button id="addFloor" type="button">新增楼层</button><button id="copyFloor" type="button">复制楼层</button><button id="renameFloor" type="button" aria-expanded="false" aria-controls="floorNameForm">改名</button><button id="deleteFloor" type="button" disabled>删除楼层</button></div>
+<div class="floor-actions"><button id="buildingView" type="button" aria-pressed="false" aria-controls="canvas">查看整栋楼</button><button id="openAstarDemo" type="button" aria-haspopup="dialog" aria-controls="astarDemo" onclick="document.getElementById('astarDemo').showModal()">A* 寻路演示</button><button id="addFloor" type="button">新增楼层</button><button id="copyFloor" type="button">复制楼层</button><button id="renameFloor" type="button" aria-expanded="false" aria-controls="floorNameForm">改名</button><button id="deleteFloor" type="button" disabled>删除楼层</button></div>
 <form id="floorNameForm" hidden>
 <label for="floorName">楼层名称</label>
 <input id="floorName" maxlength="40" required>
@@ -254,6 +269,30 @@
 <button id="linkNextFleet" type="button">下一步：车队配置 →</button>
 </div>
 </fieldset>
+<dialog id="astarDemo" aria-labelledby="astarTitle">
+  <div class="astar-header">
+    <h2 id="astarTitle">A* 寻路演示</h2>
+    <form method="dialog"><button id="closeAstarDemo">关闭</button></form>
+  </div>
+  <div class="astar-toolbar">
+    <label>机器人起点 <select id="astarRobot" disabled></select></label>
+    <label>床旁服务点 <select id="astarGoal" disabled></select></label>
+    <button id="astarStep" type="button" class="primary" disabled>单步</button>
+    <button id="astarPlay" type="button" disabled>播放</button>
+    <button id="astarReset" type="button" disabled>重置</button>
+  </div>
+  <canvas id="astarCanvas" class="astar-canvas" width="900" height="460" role="img" aria-label="当前楼层 A* 搜索俯视图"></canvas>
+  <div class="astar-summary">
+    <div class="astar-legend">
+      <span style="--swatch:#ffd44d"><i aria-hidden="true"></i>当前检查</span>
+      <span style="--swatch:#a9ddff"><i aria-hidden="true"></i>等待检查</span>
+      <span style="--swatch:#829bb0"><i aria-hidden="true"></i>已检查</span>
+      <span style="--swatch:#16824f"><i aria-hidden="true"></i>最终路径</span>
+    </div>
+    <output id="astarCosts" aria-label="当前节点的路径代价">g 已走 — · h 估计剩余 — · f 总估计 —</output>
+  </div>
+  <p id="astarStatus" role="status">A* 演示脚本未加载。请在本次巡查结束后重启 Web 服务，再刷新页面。</p>
+</dialog>
 </section>
 <section id="runtimePanel"><h2>巡查状态</h2><div class="bar" id="runtimeActions"><button id="preview">车型通行预览</button><button id="start" class="primary">准备巡查</button><button id="pause">暂停</button><button id="resume">继续</button><button id="endRun" type="button" disabled>结束</button><label>倍速 <select id="speed"><option>1</option><option>2</option><option>4</option><option>8</option></select></label></div><div id="runtime" class="status"></div><p id="fleetBattery" class="muted"></p><p id="chargingStatus" class="muted"></p><p id="floorCoverage" class="muted"></p><pre id="previewResult"></pre><details id="eventDetails"><summary>事件记录与导出</summary><pre id="events"></pre><a href="/api/csv/events" download="events.csv">下载当前运行事件 CSV</a></details></section>
 <section id="replayPanel"><h2>选择历史运行</h2><p class="muted">加载后可切换楼层、拖动时间轴查看当时的车辆和任务。离开回放分区会返回实时地图。</p><label for="runs">运行记录</label><select id="runs"></select><label class="muted"><input id="replayIncludeEmpty" type="checkbox"> 包含未开始的记录</label><p id="replayRecordsStatus" class="muted" role="status"></p><button id="refreshRuns">刷新记录</button><button id="loadReplay">加载回放</button><button id="exitReplay">返回实时</button><label class="replay-time-label" for="replaySlider">回放时间轴</label><input id="replaySlider" type="range" min="0" max="0" value="0"><div id="replayInfo" role="status"></div></section>
@@ -418,4 +457,4 @@
 </section>
 </div></main></div></div>
 <dialog id="workbenchGuide" aria-labelledby="guideTitle"><div class="guide-header"><div><p class="eyebrow">开始使用</p><h2 id="guideTitle">完成一次病区巡查</h2></div><button type="button" id="closeGuide" aria-label="关闭操作引导">×</button></div><p class="guide-intro">配置与执行分开进行。已有配置时，可从任一步继续；这里只引导操作，不会自动下发任务。</p><ol id="guideSteps"></ol><div class="guide-tip">地图修改后要保存新版本，再准备巡查。任务保存和发布是两个步骤。</div><button type="button" id="guideContinue" class="primary">前往当前建议步骤</button></dialog>
-<script src="/vitals.js"></script><script src="/elevators.js"></script><script src="/editor.js"></script><script src="/furnishing.js"></script><script src="/workbench.js"></script></body></html>
+<script src="/vitals.js"></script><script src="/elevators.js"></script><script src="/editor.js"></script><script src="/furnishing.js"></script><script src="/workbench.js"></script><script src="/astar-demo.js"></script></body></html>

@@ -42,6 +42,32 @@ def register_task_beds(workspace, document, *services):
 
 
 class Stage2Tests(unittest.TestCase):
+    def test_astar_trace_matches_planner_and_records_each_expansion(self):
+        document = scene(3)
+        floor = document['floors'][0]
+        model = DEFAULT_MODELS[0]
+        start, goal = [-2, -3], (-2, 3)
+        planner = Planner(floor, model)
+        trace = Workspace.astar_trace(dict(map=document, floor_id='F1', start=start,
+                                             model=model, service_id='S1'))
+        self.assertFalse(planner.segment(start, goal))
+        self.assertEqual(trace['path'], planner.route(start, goal)['path'])
+        self.assertGreater(len(trace['steps']), 1)
+        frontier = set(trace['initial'])
+        closed = set()
+        for step in trace['steps']:
+            node = step['node']
+            frontier.remove(node)
+            self.assertNotIn(node, closed)
+            self.assertAlmostEqual(step['f'], step['g'] + step['h'])
+            closed.add(node)
+            frontier.update(step['opened'])
+        direct = planner.trace_route([2, -3], [4, -3])
+        self.assertTrue(direct['steps'])
+        limited = planner.trace_route(start, goal, limit=1)
+        self.assertTrue(limited['truncated'])
+        self.assertFalse(limited['path'])
+
     def test_door_models_and_geometry(self):
         document=scene()
         self.assertTrue(validate(document)['valid'])

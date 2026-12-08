@@ -473,12 +473,18 @@ class Planner:
             self._routes.popitem(last=False)
         return result
 
-    def _route(self, start, goal):
+    def trace_route(self, start, goal, *, limit=6000):
+        """Record changes to the frontier for each node expanded by the grid search."""
+        trace = dict(resolution=self.resolution, initial=[], steps=[])
+        result = self._route(start, goal, trace=trace, limit=limit)
+        return trace | result
+
+    def _route(self, start, goal, *, trace=None, limit=None):
         if not self.free(start):
             return dict(path=[], reason='起点与障碍、禁行区或车型限制冲突')
         if not self.free(goal):
             return dict(path=[], reason='服务点与障碍、禁行区或车型限制冲突')
-        if self.segment(start, goal):
+        if trace is None and self.segment(start, goal):
             return dict(path=[list(start), list(goal)], reason='可达')
         grid = self.resolution
         seed = tuple(round(v/grid) for v in start)
@@ -490,14 +496,22 @@ class Planner:
                 if self.segment(start, world(node)):
                     costs[node] = math.dist(start, world(node))
                     heapq.heappush(queue, (costs[node]+math.dist(world(node), goal), node))
+                    if trace is not None:
+                        trace['initial'].append(node)
         closed = set()
         while queue:
             _, node = heapq.heappop(queue)
             if node in closed:
                 continue
+            if trace is not None and len(trace['steps']) >= limit:
+                return dict(path=[], reason=f'已达到 {limit} 步演示上限，路线尚未确定', truncated=True)
             closed.add(node)
             position = world(node)
-            if math.dist(position, goal) <= grid*2 and self.segment(position, goal):
+            h = math.dist(position, goal)
+            if trace is not None:
+                step = dict(node=node, g=costs[node], h=h, f=costs[node]+h, opened=[])
+                trace['steps'].append(step)
+            if h <= grid*2 and self.segment(position, goal):
                 path = [list(goal), position]
                 while node in previous:
                     node = previous[node]
@@ -517,6 +531,8 @@ class Planner:
                 nxt = (node[0]+dx, node[1]+dy)
                 cost = costs[node]+grid*math.hypot(dx, dy)
                 if cost < costs.get(nxt, math.inf) and self._edges(node,nxt):
+                    if trace is not None and nxt not in costs:
+                        step['opened'].append(nxt)
                     costs[nxt], previous[nxt] = cost, node
                     heapq.heappush(queue, (cost+math.dist(world(nxt), goal), nxt))
         narrow = [o['id'] for o in self.floor['objects'] if o['kind']=='door' and o['width'] < self.radius*2]

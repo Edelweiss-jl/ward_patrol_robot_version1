@@ -188,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in pages or url.path in ('/editor.js', '/furnishing.js', '/elevators.js', '/console.css',
                                              '/workbench.js', '/workbench.css', '/vitals.js', '/beds.js',
                                              '/beds.css', '/bed-map.js', '/model3d.js', '/planner.js',
-                                             '/planner.css'):
+                                             '/planner.css', '/astar-demo.js'):
             name = pages.get(url.path,url.path[1:])
             mime = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}[Path(name).suffix] + '; charset=utf-8'
             self.reply(Path(__file__).with_name('static').joinpath(name).read_bytes(), mime)

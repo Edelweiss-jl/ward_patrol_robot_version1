@@ -3,6 +3,7 @@ from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from pathlib import Path
 import re
 import threading
@@ -755,7 +756,32 @@ class Workspace:
             return self.read_run(parse_qs(url.query).get('run_id',[''])[0])
         return None
 
+    @staticmethod
+    def astar_trace(data):
+        document = data['map']
+        check = validate(document)
+        if not check['valid']:
+            raise ValueError('请先修正地图：' + '；'.join(check['structure'] + check['geometry']))
+        floor = next((floor for floor in document['floors'] if floor['id'] == data.get('floor_id')), None)
+        if floor is None:
+            raise ValueError('找不到机器人所在楼层')
+        service = next((obj for obj in floor['objects'] if obj['kind'] == 'service'
+                        and obj.get('bed_id') and obj['id'] == data.get('service_id')), None)
+        if service is None:
+            raise ValueError('请选择与机器人同层的床旁服务点')
+        model, start = data.get('model'), data.get('start')
+        if not isinstance(model, dict):
+            raise ValueError('请选择机器人车型')
+        validate_models([model])
+        if (not isinstance(start, list) or len(start) != 2
+                or any(type(value) not in (int, float) or not math.isfinite(value) for value in start)):
+            raise ValueError('机器人起点坐标无效')
+        planner = Planner(floor, model)
+        return planner.trace_route(start, (service['x'], service['y'])) | dict(rectangles=planner.rectangles)
+
     def post(self, path, data):
+        if path=='/api/maps/astar-trace':
+            return self.astar_trace(data)
         if path=='/api/maps/manage':
             return self.maps.manage_versions(data.get('action'), data.get('versions'))
         if path=='/api/maps/elevators':
