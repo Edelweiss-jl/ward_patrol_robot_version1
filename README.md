@@ -1,132 +1,75 @@
-# 病区巡查机器人项目
+# 病区巡查机器人工作台
 
-这是一个基于 PyBullet 的病区巡查仿真项目：从病房建模和 A* 路径规划开始，逐步加入双机器人协作、PPO 强化学习，以及动态路径规划与 Q-learning。它用于算法实验和演示；目前不是连接真实机器人、传感器或医院业务系统的应用。
-
-## 先从哪里看
-
-- 只想看演示：按下面“运行演示”操作。
-- 想理解程序：先读 [基础仿真](ward_patrol/simulation/README.md)，再读 [自适应规划](ward_patrol/adaptive/README.md)。
-- 想看算法与实验细节：读 [完整使用指南](docs/guides/README.md)。
-- 想找原来的文件：读 [旧位置与新位置对照](docs/migration/README.md)。文件名基本保留，只改变归属目录。
-- 想查看运行中的重要画面：读 [截图及其意义](image/README.md)。
-
-## 整体目录与职责
-
-```text
-ward_patrol_robot/
-├── README.md                 项目总入口（本文）
-├── ward_patrol/              正式 Python 代码
-│   ├── simulation/           病区、基础导航、单/双机器人演示
-│   ├── common/               场景初始化、共享任务分配
-│   ├── adaptive/             动态规划、Q-learning、训练/评估/绘图
-│   ├── ppo/                  单机器人 PPO 完整流程
-│   └── dual_ppo/             双机器人 PPO 完整流程
-├── tests/                    自动化回归测试
-├── tools/                    已生成报告的校验工具
-├── requirements/             不同用途的依赖清单
-├── docs/
-│   ├── guides/               原有详细 README，作为专题使用手册
-│   ├── acceptance/           各阶段验收步骤与历史说明
-│   └── migration/            文件迁移表和移动前哈希
-├── artifacts/                模型、训练日志、评估结果、历史源码快照
-│   ├── adaptive_artifacts/   自适应首轮工作副本
-│   ├── adaptive_artifacts_v1/ 自适应首轮归档
-│   ├── adaptive_artifacts_v3/ 当前自适应演示默认策略
-│   ├── ppo_artifacts/        当前单机器人 PPO 默认模型
-│   ├── ppo_artifacts_v1/     单机器人旧模型及旧环境
-│   └── dual_ppo_artifacts/   双机器人 PPO 默认模型
-├── image/                   重要运行截图及逐张意义说明
-├── outputs/demo_outputs/    演示截图、临时报告、调试输出
-├── venv/                    本机虚拟环境（保持原位）
-├── .git/                    Git 元数据（保持原位）
-├── .idea/                   本机 IDE 配置（保持原位）
-└── __pycache__/             Python 自动缓存（旧缓存可保留，无需编辑）
-```
-
-业务目录及其子目录均有 README。`venv`、`.git`、`.idea`、`__pycache__` 属于工具维护的目录，不按业务分类，也不要手动移动内部文件；虚拟环境中可能包含原安装路径，移动会损坏环境。
-
-## 代码之间怎样配合
-
-`simulation/complex_ward_demo.py` 提供病区与基础仿真；`simulation/dual_robot_demo.py` 在其基础上提供双机器人任务与运动流程。`common/` 提供共享场景初始化、任务分配。`adaptive/` 和 `dual_ppo/` 复用双机器人仿真，分别用动态规划/Q-learning 或 PPO 做决策。单机器人 `ppo/` 有自己的 Gym 环境。
-
-每种学习方案尽量把环境/算法、演示、训练、评估、绘图放在同一功能目录。流程是：训练生成模型 → 演示加载模型 → 评估生成 JSON/CSV/Markdown → 绘图读取评估与日志。输出放 `artifacts/` 或 `outputs/`，测试放 `tests/`，不混进源码目录。
-
-## 环境准备
-
-在本项目根目录打开 PowerShell。已有 `venv` 时直接使用它：
-
-```powershell
-.\venv\Scripts\python.exe --version
-.\venv\Scripts\python.exe -m pip check
-```
-
-新机器可使用 Python 3.10 建立环境，再按 [依赖说明](requirements/README.md) 安装自适应或 PPO 所需依赖。绘图需要额外安装绘图依赖。不要复制别的电脑的 `venv`。
+- `ward_patrol_web/` 提供 Web 服务、地图编辑、任务执行、运行监控和历史回放。
+- `ward_patrol/` 提供地图、机器人仿真、路径规划、调度和运行时。
+- `ward_patrol_vitals_mqtt/` 提供可选的 MQTT 模拟体征服务。
+- `tests/` 和 `tools/` 提供回归测试与 Web 联调验证。
 
 ## 运行演示
+
+在「实时执行」用「车速」调整车队的水平行驶速度（0.25–2 米/仿真秒），「倍速」控制整体播放时钟。测距默认展示全部车辆，橙点是固定物体回波，红点是车辆或动态障碍回波，乘梯时暂停展示该车射线。
+
+普通停车点默认可充电。车队配置中编辑车辆的「停车充电阈值」，保存车队后重新准备巡查。默认在固定车位电量 ≤ 50% 时充至 100%，每仿真分钟增加 20 个百分点。地图编辑器的「充电桩设置」可调整速率、关闭充电或把未分配车位改为专用共享桩。低电量保护和路线预算可提前触发补电。其他车辆的固定车位不接受预约。仿真暂停或结束后电量停止变化。
+
+实时执行初始采用常规调度。选择「联合策略」后使用批次调度和三个深度策略，模型缺失时回退到[上一版](docs/多车拥堵与行人避障扩训.md)。参阅[技术与算法导读](docs/技术与算法导读.md)、[独立测试结果](docs/联合调度独立测试.md)和[逐场数据](docs/联合策略逐场对照.csv)。
+
+在「实时执行 → 运行设置与诊断 → 调度与避障策略」内可切换策略、查看训练曲线与对比表、播放三维演示。详见[深度强化学习训练与验证](docs/深度强化学习训练与验证.md)和[轻量学习策略](docs/强化学习调度和避障.md)。
 
 查看地图编辑、车辆配置和巡检任务，可从项目根目录启动 Web 演示：
 
 ```powershell
 .\venv\Scripts\python.exe -m pip install -r requirements/requirements_web.txt
-.\venv\Scripts\python.exe -m ward_patrol_web.server --no-mqtt
+.\venv\Scripts\python.exe -m ward_patrol_web.server
 ```
 
-打开[巡查工作台](http://127.0.0.1:8000/)配置场景并查看床位状态，或打开[简易监控](http://127.0.0.1:8000/monitor)查看内置病区。车辆到达床旁时，空床和入住未登记的床位只记录状态，已入住的床位结合年龄和诊断生成模拟体征。悬浮在已巡检的床位上可查看最近一次结果。`--no-mqtt` 使用本地模拟采样。要通过 MQTT 收发采样请求和结果，请按 [MQTT 服务说明](ward_patrol_vitals_mqtt/README.md)启动服务，并在启动 Web 时去掉 `--no-mqtt`。
+打开[巡查工作台](http://127.0.0.1:8000/)。上述命令启用中医引擎和本地体征模拟，沿用原有 `outputs`。仅供教学，请使用虚构资料。
 
-任务下发后，运行器先派车，再预排后续床位及路线。同层相邻床位按真实路程分组，完整方案生成后限时尝试少量换序和换车。默认保留楼层基本接单能力，按剩余工作量支援，持续缺车时延迟补位并设置调动稳定期。等梯采用保守预算和实际排队历史分位数，运行页可模拟共享占用、修改调度偏好，并查看接单能力、服务空窗及后续虚线路线。规则、参数及复测说明见[快速床位调度](docs/fast-dispatch.md)。
+1. 在「配置 → 病区地图」保存独立地图，再在「机器人车队」绑定停车点。模板可直接用于演示寻路，无需保存。
+2. 在「巡检 → 巡检任务 → [床位管理](http://127.0.0.1:8000/beds)」按楼层登记、确认入住。空床不能新建床旁巡查任务。待入住可排队，只有下发时已确认入住、完成时仍是同一次入住，才会生成模拟体征。
+3. 在巡检任务中创建任务并启动巡查。入住资料存放在 `outputs/bed_census.json`，按地图、楼层和物理床位标识关联。地图版本沿用相同标识时共享登记。逐次记录从运行事件恢复，出院后再次入住会分开记录。旧地图内的患者字段不会自动转为入住资料。
+4. 在任务队列中展开已完成且未归档的普通任务，选择「重新执行」创建独立的新任务。异常复检仍从异常处理下发。
+5. 「配置 → 机器人车队 → 通行检查与巡查准备」提供 A* 单步演示和 [D* Lite 动态避障演示](http://127.0.0.1:8000/planner)。演示不控制运行车辆。实际车辆首次使用 A*，当剩余路线不含乘梯段且需要绕行时尝试 D* Lite，重复改道可复用搜索结果。搜索失败或仍需乘梯时走原 A* 调度，在「实时执行 → 车辆状态」查看改道次数和算法。
 
-地图编辑器支持[电梯统一建模](docs/elevator-modeling.md)：整部电梯一次选择停靠层，各层入口用下拉框关联；支持参考位置批量复制、逐层检查确认和旧地图兼容读取。
+### 共享充电桩
+
+- 在「病区地图」拖入共享充电桩，或切换到目标楼层，打开「充电桩设置」将未分配的停车点设为充电桩。设定编号、位置和速率后保存地图。桩位及对接区域须避开电梯口、候梯区和窄通道。每台车仍要绑定独立的普通停车位。
+- 速率表示每仿真分钟增加的电量百分点，默认 20，最大 100。车辆在安全电量以上 5 个百分点内或预计巡检往返续航不足时申请补电，优先本层可达空桩。跨楼层会先预约再乘梯。目标通常为 80%，高安全电量或长路线会提高目标，最高 100%。
+- 「实时执行 → 车辆状态」展示预约、充电进度和等待原因。到桩需要留出 1 个百分点余量，电量不足时不会瞬移。普通停车位不充电。补电完成后重新参与任务分配。预约、充电和释放会写入运行事件。
+- 运行 `python -m unittest tests.test_native_charging` 可验证中医引擎的充电流程。
+
+### MQTT 通信
+
+默认启动中医引擎时，工作台自动启动仅绑定 `127.0.0.1:1883` 的 MQTT 代理和三个独立客户端。无需另开代理或采样服务。点击右上角「MQTT 已连接」可查设备心跳、待回执数和最近 20 条消息的主题、时间与 QoS。模拟车辆每两秒发送一次心跳，超过六秒未收到视为离线。
+
+| 主题 | 内容 |
+| --- | --- |
+| `robot/{id}/task` | 指定车辆下发和派车、完成通知。自动分配使用 `robot/auto/task` |
+| `robot/{id}/pose`、`battery`、`lidar`、`heartbeat` | 位姿、电量及充电、测距与心跳 |
+| `elevator/{id}/status` | 电梯楼层、占用和运行状态 |
+| `ward/patrol/bed/arrival`、`ward/patrol/bed/status` | 床旁模拟采样请求和回执 |
+| `bed/{id}/vitals` | 已确认的体征，id 为床旁服务点编号 |
+| `ward/alerts` | 低电量、巡检受阻、体征异常和异常工单状态变化 |
+
+任务与采样请求使用 QoS 1，运行中未收到回执每两秒重试。车队只接收工作台本次发出的任务，外部客户端不具备任意派车权限。内置代理仅供本机仿真，其他本机程序可订阅消息，请使用虚构资料。端口已被占用时启动会报错。可加 `--no-mqtt` 显式切换为离线仿真，沿用同一套采样规则。运行 `python -m unittest tests.test_native_mqtt` 验证独立订阅端与断线重连。
+
+以下调度说明适用于 `editable` 引擎。任务下发后，运行器先派车，再预排后续床位及路线。同层相邻床位按真实路程分组，完整方案生成后限时尝试少量换序和换车。默认保留楼层基本接单能力，按剩余工作量支援，持续缺车时延迟补位并设置调动稳定期。等梯采用保守预算和实际排队历史分位数，运行页可模拟共享占用、修改调度偏好，并查看接单能力、服务空窗及后续虚线路线。规则、参数及复测说明见[快速床位调度](docs/fast-dispatch.md)。
+
+在地图编辑器的「电梯」页可以框选或输入尺寸放置整栋井道，并一次设置门向、净宽和停靠楼层。操作见[电梯与井道](docs/elevator-modeling.md)。
 
 首页现在是[病区巡查工作台](docs/workbench.md)，按地图建模、车队配置、任务调度、运行监控和历史回放分区，并提供使用引导和准备状态提示。`/editor` 保留兼容，原简易监控位于 `/monitor`。
 
 所有命令均从根目录执行，不要先进入子目录。`-m` 后是带点号的模块名，不带 `.py`。
 
-```powershell
-# 当前自适应方案：双机器人 + 动态人员 + 学习选择规划模式
-.\venv\Scripts\python.exe -m ward_patrol.adaptive.adaptive_patrol_demo
-# 无窗口运行，适合快速验证
-.\venv\Scripts\python.exe -m ward_patrol.adaptive.adaptive_patrol_demo --headless
-# 基础场景与双机器人 A*
-.\venv\Scripts\python.exe -m ward_patrol.simulation.multi_room_ward_demo
-.\venv\Scripts\python.exe -m ward_patrol.simulation.ring_ward_demo
-.\venv\Scripts\python.exe -m ward_patrol.simulation.dual_robot_demo
-# 单机器人 / 双机器人 PPO
-.\venv\Scripts\python.exe -m ward_patrol.ppo.ppo_patrol_demo
-.\venv\Scripts\python.exe -m ward_patrol.dual_ppo.dual_ppo_demo
-```
+## 验证与联调
 
-命令中的相对模型路径和输出路径都相对于项目根目录。默认模型已随目录调整到 `artifacts/`，默认演示报告到 `outputs/demo_outputs/`。可通过 `--model`、`--policy`、`--report`、`--output` 等参数指定其他位置，各模块具体参数用 `--help` 查看。旧版 `dynamic_ward_demo` 是独立交互脚本，没有统一命令行接口。
+从项目根目录运行 `.\venv\Scripts\python.exe -m unittest discover -s tests`。完整 MQTT 和 HTTP 联调见[阶段一验收说明](docs/acceptance/ACCEPTANCE_stage1.md)。三维模式见[三维视角接入说明](docs/ward-3d-integration.md)。
 
-PyCharm：解释器选择 `venv\Scripts\python.exe`；运行配置选择“模块名称”，如 `ward_patrol.adaptive.adaptive_patrol_demo`；工作目录设为本项目根目录。原来按根目录脚本路径保存的个人运行配置需要更新。
-
-## 测试和报告校验
+### 中医引擎床旁巡检
 
 ```powershell
-.\venv\Scripts\python.exe -m unittest discover -s tests -t . -v
-.\venv\Scripts\python.exe -m tools.verify_dual_report outputs/demo_outputs/adaptive_report.json
+.\venv\Scripts\python.exe -m ward_patrol_web.server --engine zhongyi
 ```
 
-完整测试需要 PPO 依赖和已有模型。图形窗口的键盘交互还需人工查看；无窗口测试不能代替 GUI 验收。整理后的验证情况见 [整理验证记录](docs/migration/validation.md)。
+此运行模式支持一次性床旁停留巡检、车辆派发、乘梯换层和实时相机。任务可指定车辆，停车点由地图配置。通过任务队列保存后，在实时执行页启动巡查。
 
-## 以后新增内容放哪里
-
-| 新内容 | 放置位置 | 例子 |
-| --- | --- | --- |
-| 病区布局、通用运动仿真、基础演示 | `ward_patrol/simulation/` | `new_ward_demo.py` |
-| 多个方案都要用的场景或任务逻辑 | `ward_patrol/common/` | `task_priority.py` |
-| 某种现有算法的改动、训练或评估脚本 | 相应算法目录 | `ward_patrol/adaptive/evaluate_new_scene.py` |
-| 一套全新的算法 | `ward_patrol/算法英文名/` | `ward_patrol/dqn/` |
-| 自动测试 | `tests/` | `test_task_priority.py` |
-| 独立数据检查、格式转换工具 | `tools/` | `export_report.py` |
-| 详细使用手册 | `docs/guides/` | `dqn_guide.md` |
-| 验收标准或步骤 | `docs/acceptance/` | `ACCEPTANCE_dqn.md` |
-| 模型、训练与评估的正式成果 | `artifacts/方案_版本或日期/` | `artifacts/adaptive_v4/` |
-| 临时截图、调试报告、试运行日志 | `outputs/实验名/` | `outputs/navigation_smoke/` |
-| 运行过程中需长期保留的重要截图 | `image/`，并在其中的 README 逐张说明意义 | `image/20261025_adaptive_corridor_01_obstacle_wait.png` |
-| 额外依赖清单 | `requirements/` | `requirements_dqn.txt` |
-
-新增功能目录时，先创建 `__init__.py` 和 `README.md`。代码导入使用完整路径，例如 `from ward_patrol.common.patrol_dispatch import nearest_dispatch`，不要往 `sys.path` 塞目录。README 至少说明用途、逐文件职责、从根目录可复制的命令、输入输出、依赖、注意事项和扩展方式，并在本页增加入口。
-
-新增实验使用新的输出目录，保留已有模型和失败结果，记录算法/环境版本、种子、训练配置及评估条件。历史目录中的 `.py` 是当时的源码快照，不是当前程序入口；不同观测维度、版本的模型不能混用。历史 JSON 和报告中的旧路径保留作证据，当前操作以新使用指南为准。
-
-根目录只保留总说明、必要项目配置和工具环境。不要再把业务脚本、新 README 或训练产物散放到根目录。
+人工确认和旧版高级调度请使用 `--engine editable`。

@@ -9,8 +9,9 @@ from ward_patrol.runtime.vitals import SimulatedVitals
 
 
 class SamplingService:
-    def __init__(self, config=None, cache='outputs/vitals/samples.jsonl'):
-        self.config = load_config(config)
+    def __init__(self, config=None, cache='outputs/vitals/samples.jsonl', authorize=None):
+        self.authorize = authorize
+        self.config = config if isinstance(config, dict) else load_config(config)
         self.sampler = SimulatedVitals(self.config)
         self.cache = Path(cache)
         self.cache.parent.mkdir(parents=True, exist_ok=True)
@@ -24,6 +25,8 @@ class SamplingService:
         self.bus.on(self.config['topics']['arrival'], self.handle)
 
     def handle(self, request):
+        if self.authorize and not self.authorize(request):
+            return
         sample_id = request.get('sample_id')
         if not sample_id or not request.get('bed_id'):
             return
@@ -35,6 +38,9 @@ class SamplingService:
                 stream.flush()
             self.results[sample_id] = result
         if any(result.get(key) != request.get(key) for key in ('run_id','task_id','attempt_id','bed_id','robot_id','source')):
+            return
+        profile = request.get('profile') or {}
+        if profile.get('revision') and result.get('profile') != profile:
             return
         self.bus.publish(self.config['topics']['status'], result, qos=1)
 

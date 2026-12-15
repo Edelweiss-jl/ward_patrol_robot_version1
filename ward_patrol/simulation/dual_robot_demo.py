@@ -4,12 +4,10 @@
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import asdict, dataclass, field
 import json
 import math
 from pathlib import Path
-import time
 
 import pybullet as p
 
@@ -464,80 +462,3 @@ class DualRobotSimulation(Simulation):
             self.log_handle = None
         if p.isConnected(self.client):
             p.disconnect(self.client)
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Two robots, shared FIFO tasks and A* navigation")
-    parser.add_argument("--scenario", choices=("corridor", "ring"), default="corridor")
-    parser.add_argument("--beds", nargs="+", help="Ordered bed IDs; defaults to four patrol tasks")
-    parser.add_argument("--headless", action="store_true")
-    parser.add_argument("--seconds", type=float, default=240, help="Headless simulation time limit")
-    parser.add_argument("--no-people", action="store_true")
-    parser.add_argument("--report", default="outputs/demo_outputs/dual_robot_report.json")
-    parser.add_argument("--events", default="outputs/demo_outputs/dual_robot_events.jsonl")
-    parser.add_argument("--screenshot", help="Save initial scene PNG (without GUI debug text)")
-    parser.add_argument("--block-test", action="store_true",
-                        help="Block R1 target at 1s, clear at 5s; deterministic recovery demo")
-    args = parser.parse_args()
-    if not math.isfinite(args.seconds) or args.seconds <= 0:
-        parser.error("--seconds must be finite and positive")
-    try:
-        sim = DualRobotSimulation(args.scenario, not args.headless, args.beds,
-                                  not args.no_people, args.events)
-    except ValueError as error:
-        parser.error(str(error))
-    exit_code = 0
-    blocked = cleared = False
-    try:
-        if args.screenshot:
-            sim.screenshot(args.screenshot)
-        print("1/2: select robot | B: block its target | C: clear | R: replan | SPACE: pause | V: camera | L: save | ESC: exit")
-        print("A* baseline; no PPO, priority, MQTT or Web integration.")
-        while p.isConnected(sim.client):
-            if args.headless and (sim.done or sim.elapsed >= args.seconds):
-                exit_code = 0 if sim.done else 1
-                break
-            if args.block_test and not blocked and sim.elapsed >= 1:
-                blocked = True
-                if not sim.block_selected_target():
-                    raise RuntimeError("Block-test obstacle could not be inserted")
-            if args.block_test and not cleared and sim.elapsed >= 5:
-                cleared = True
-                sim.clear_obstacles()
-            if not args.headless:
-                keys = p.getKeyboardEvents()
-                def pressed(key):
-                    return keys.get(key, 0) & p.KEY_WAS_TRIGGERED
-                if pressed(27):
-                    break
-                if pressed(ord("1")):
-                    sim.selected_robot = 0
-                if pressed(ord("2")):
-                    sim.selected_robot = 1
-                for key, action in (("b", sim.block_selected_target), ("c", sim.clear_obstacles),
-                                    ("r", sim.replan_all), ("v", sim.camera),
-                                    ("l", lambda: sim.save_report(args.report))):
-                    if pressed(ord(key)) or pressed(ord(key.upper())):
-                        action()
-                if pressed(32):
-                    sim.paused = not sim.paused
-                    sim.emit("paused" if sim.paused else "resumed")
-                if sim.paused or sim.done:
-                    sim.refresh_ui()
-            sim.tick()
-            if not args.headless:
-                time.sleep(DT)
-    except KeyboardInterrupt:
-        exit_code = 130
-    finally:
-        try:
-            sim.emit("simulation_stopped", completed=sim.done)
-            sim.save_report(args.report)
-            print(f"Report: {args.report} | completed={sim.done} | {sum(t.status == 'completed' for t in sim.tasks)}/{len(sim.tasks)}")
-        finally:
-            sim.close()
-    return exit_code
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

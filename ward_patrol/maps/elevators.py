@@ -1,7 +1,6 @@
 """Building-wide lift definitions and per-floor landing references (schema 3)."""
 from copy import deepcopy
 import math
-import uuid
 
 
 LANDING_KEYS = ('entrance_id','waiting_id','exit_id')
@@ -63,6 +62,25 @@ def normalize_elevators(document):
     return result
 
 
+def shaft_errors(shaft, served_floors):
+    if not isinstance(shaft, dict):
+        return ['井道定义无效']
+    ranges = {'x': (0, 100), 'y': (0, 100), 'length': (1.2, 12), 'width': (1.2, 12),
+              'door_width': (.8, 5), 'door_height': (.3, 3), 'approach_depth': (.5, 12),
+              'max_load_kg': (1, 10000), 'max_robots': (1, 12)}
+    for key, (minimum, maximum) in ranges.items():
+        value = shaft.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value) or not minimum <= value <= maximum:
+            return [f'井道参数 {key} 超出可用范围']
+    side = shaft.get('door_side')
+    if side not in ('north', 'south', 'east', 'west') or shaft.get('angle') != 0:
+        return ['井道门向无效']
+    face = shaft['length'] if side in ('north', 'south') else shaft['width']
+    if shaft['door_width'] > face or len(served_floors) < 2 or type(shaft['max_robots']) is not int:
+        return ['井道门净宽、搭载数量或停靠楼层无效']
+    return []
+
+
 def catalog_errors(document):
     errors = []
     catalog = document.get('elevators',[])
@@ -91,6 +109,8 @@ def catalog_errors(document):
             or len(set(served))!=len(served)):
             errors.append('电梯停靠楼层必须存在且不可重复')
             continue
+        if 'shaft' in lift:
+            errors.extend(shaft_errors(lift['shaft'], served))
         landings = lift.get('landings',{})
         if not isinstance(landings,dict) or any(fid not in served for fid in landings):
             errors.append('电梯入口只能关联已选择的停靠楼层')
@@ -139,190 +159,3 @@ def catalog_errors(document):
                 errors.append('同一部电梯每层只能关联一个入口，且须登记在统一管理中')
             per_floor.add((floor['id'],key))
     return errors
-
-
-def remove_landing(document, lift, floor_id):
-    landing = lift.get('landings',{}).pop(floor_id,{})
-    ids = {landing.get(key) for key in LANDING_KEYS}
-    floor = next((item for item in document['floors'] if item['id']==floor_id),None)
-    if floor:
-        floor['objects'] = [obj for obj in floor['objects'] if obj['id'] not in ids]
-
-
-def landing_reports(document, models):
-    from ward_patrol.maps.geometry import Planner, validate
-    check = validate(document)
-    errors = check['structure']+check['geometry']
-    reports = {}
-    for lift in document.get('elevators',[]):
-        rows = []
-        for fid in lift['served_floors']:
-            floor = next(item for item in document['floors'] if item['id']==fid)
-            landing = lift.get('landings',{}).get(fid,{})
-            row = dict(floor_id=fid,status='missing',issues=[],models=[])
-            rows.append(row)
-            by_id = {obj['id']:obj for obj in floor['objects']}
-            if not landing.get('entrance_id'):
-                if landing.get('placement_issue'):
-                    row['issues'].append(landing['placement_issue'])
-                continue
-            points = [by_id.get(landing.get(key)) for key in LANDING_KEYS]
-            row['issues'] = [error for error in errors if any(str(landing.get(key)) in error for key in LANDING_KEYS)]
-            if any(point is None for point in points):
-                row.update(status='invalid',issues=['入口、候梯点或出梯点缺失'])
-                continue
-            entry,wait,exit_point = points
-            for model in models:
-                planner = Planner(floor,model)
-                waiting = wait['x'],wait['y']
-                exiting = exit_point['x'],exit_point['y']
-                if entry['width']<model['width']+2*model['margin'] or (entry.get('models') and model['id'] not in entry['models']):
-                    continue
-                reach = math.hypot(exit_point['width'],exit_point['height'])/2+planner.radius+.2
-                clear = [tuple(exiting[k]+reach*direction[k] for k in (0,1)) for direction in
-                         ((1,0),(-1,0),(0,1),(0,-1),(.707,.707),(.707,-.707),(-.707,.707),(-.707,-.707))]
-                if not planner.free(waiting) or not planner.free(exiting) or not any(planner.segment(exiting,point) for point in clear):
-                    continue
-                anchors = [obj for obj in floor['objects'] if obj['kind'] in ('parking','service')]
-                anchors.sort(key=lambda obj:math.dist(waiting,(obj['x'],obj['y'])))
-                if anchors and not any(planner.route((obj['x'],obj['y']),waiting)['path'] and
-                                       planner.route(exiting,(obj['x'],obj['y']))['path'] for obj in anchors):
-                    continue
-                row['models'].append(model['id'])
-            if not row['models']:
-                row['issues'].append('未找到能通过入口、候梯及出梯净空并连接服务/停车点的车型')
-            if row['issues']:
-                row['status'] = 'invalid'
-            else:
-                row['status'] = 'ready' if landing.get('confirmed') else 'proposed'
-        reports[lift['id']] = rows
-    return reports
-
-
-def fill_missing_landings(document, lift, source_floor_id):
-    from ward_patrol.maps.geometry import local_point, validate
-
-    floors = {floor['id']:floor for floor in document['floors']}
-    source = lift['landings'].get(source_floor_id,{})
-    if not source.get('entrance_id') or source_floor_id not in floors:
-        raise ValueError('请先在参考楼层放置入口')
-    originals = {obj['id']:obj for obj in floors[source_floor_id]['objects']}
-    pieces = [originals[source[key]] for key in LANDING_KEYS]
-    for fid in lift['served_floors']:
-        if lift['landings'].get(fid,{}).get('entrance_id'):
-            continue
-        floor = floors[fid]
-        copies = deepcopy(pieces)
-        ids = {obj['id']:uuid.uuid4().hex for obj in copies}
-        for obj in copies:
-            obj['id'] = ids[obj['id']]
-            for key in ('waiting_id','exit_id','elevator_id'):
-                if obj.get(key) in ids:
-                    obj[key] = ids[obj[key]]
-        entrance = copies[0]
-        if entrance.get('wall_id'):
-            matching_wall = None
-            for wall in floor['objects']:
-                if wall['kind']!='wall':
-                    continue
-                axis = wall
-                if wall['height']>wall['width']:
-                    axis = dict(wall,width=wall['height'],height=wall['width'],rotation=wall.get('rotation',0)+90)
-                if abs(math.sin(math.radians(axis.get('rotation',0)-entrance.get('rotation',0))))>.001:
-                    continue
-                along,across = local_point((entrance['x'],entrance['y']),axis)
-                if abs(across)<=axis['height']/2+.01 and abs(along)+entrance['width']/2<=axis['width']/2+.001:
-                    matching_wall = wall
-                    break
-            if matching_wall is None:
-                lift['landings'][fid] = dict(confirmed=False,placement_issue='此层没有匹配墙体，请在该层定位入口')
-                continue
-            entrance['wall_id'] = matching_wall['id']
-        floor['objects'].extend(copies)
-        lift['landings'][fid] = dict(zip(LANDING_KEYS,(obj['id'] for obj in copies)),confirmed=False)
-        if not validate(document)['valid']:
-            remove_landing(document,lift,fid)
-            lift['landings'][fid] = dict(confirmed=False,placement_issue='自动生成位置存在几何冲突，请在该层定位入口')
-
-
-def confirm_ready_landings(lift, rows, floor_ids=None):
-    for row in rows:
-        if row['status']=='proposed' and (floor_ids is None or row['floor_id'] in floor_ids):
-            lift['landings'][row['floor_id']]['confirmed'] = True
-            row['status'] = 'ready'
-
-
-def elevator_action(data, models):
-    from ward_patrol.maps.geometry import validate
-
-    document = normalize_elevators(data['map'])
-    action = data.get('action','inspect')
-    lift = next((item for item in document['elevators'] if item['id']==data.get('lift_id')),None)
-    reports = None
-    if action in ('create','update'):
-        if action=='create':
-            lift = dict(id=uuid.uuid4().hex,landings={})
-            document['elevators'].append(lift)
-        elif lift is None:
-            raise ValueError('电梯不存在')
-        served = data.get('served_floors',[])
-        if not isinstance(served,list) or not served or any(fid not in {f['id'] for f in document['floors']} for fid in served):
-            raise ValueError('请至少选择一个有效停靠楼层')
-        for fid in list(lift.get('landings',{})):
-            if fid not in served:
-                remove_landing(document,lift,fid)
-        lift.update(name=data.get('name','').strip(),served_floors=served,default_width=data.get('default_width',1.8),
-                    capacity=data.get('capacity',lift.get('capacity',DEFAULT_ELEVATOR_CAPACITY)))
-        lift.pop('legacy_connections',None)
-        lift.pop('migration_warning',None)
-        sources = [fid for fid in served if lift['landings'].get(fid,{}).get('entrance_id')]
-        if sources and len(sources)<len(served):
-            source = next((fid for fid in sources if lift['landings'][fid].get('confirmed')),sources[0])
-            fill_missing_landings(document,lift,source)
-        if any(lift['landings'][fid].get('confirmed') for fid in sources):
-            reports = landing_reports(document,models)
-            rows = reports[lift['id']]
-            if any(row['status']=='ready' for row in rows):
-                confirm_ready_landings(lift,rows)
-    elif action=='delete':
-        if lift is None:
-            raise ValueError('电梯不存在')
-        for fid in list(lift['landings']):
-            remove_landing(document,lift,fid)
-        document['elevators'].remove(lift)
-        lift = None
-    elif action in ('place','copy'):
-        if lift is None:
-            raise ValueError('电梯不存在')
-        source = data.get('source_floor')
-        confirm_source = action=='place' or data.get('confirm_source') is True
-        if confirm_source:
-            check = validate(document)
-            if not check['valid']:
-                raise ValueError((check['structure']+check['geometry'])[0])
-        fill_missing_landings(document,lift,source)
-        if confirm_source:
-            reports = landing_reports(document,models)
-            rows = reports[lift['id']]
-            row = next(row for row in rows if row['floor_id']==source)
-            if row['status'] in ('ready','proposed'):
-                confirm_ready_landings(lift,rows)
-    elif action=='confirm':
-        if lift is None:
-            raise ValueError('电梯不存在')
-        requested = data.get('floor_ids',[])
-        if not isinstance(requested,list) or not requested or any(fid not in lift['served_floors'] for fid in requested):
-            raise ValueError('请选择需要确认的停靠楼层')
-        reports = landing_reports(document,models)
-        rows = reports[lift['id']]
-        for row in rows:
-            if row['floor_id'] in requested and row['status'] not in ('ready','proposed'):
-                raise ValueError('此层入口检查未通过：'+'；'.join(row['issues'] or ['尚未定位']))
-        confirm_ready_landings(lift,rows,requested)
-    elif action!='inspect':
-        raise ValueError('未知电梯管理操作')
-    errors = catalog_errors(document)
-    if errors:
-        raise ValueError('；'.join(errors))
-    return dict(map=document,lift_id=lift['id'] if lift else None,
-                reports=reports if reports is not None else landing_reports(document,models))

@@ -1,4 +1,6 @@
 """Editable examples for common hospital layouts, using meter coordinates."""
+from copy import deepcopy
+
 from ward_patrol.maps.geometry import blank_map
 
 
@@ -7,7 +9,8 @@ def hospital_templates():
     yield _outpatient()
     yield _emergency()
     yield sensor_demo_map()
-    yield elevator_demo_map()
+    yield _shaft_demo(elevator_demo_map())
+    yield modeling_showcase()
 
 
 def sensor_demo_map():
@@ -23,7 +26,7 @@ def sensor_demo_map():
 
 def elevator_demo_map():
     document = blank_map('两层电梯验收病区')
-    document.update(id='elevator-demo', template=True, description='两层各有停车点和床位，共用 E1，适合验证相反方向的巡查请求。')
+    document.update(id='elevator-demo', template=True, description='两层各有停车点和床位，共用电梯，适合验证相反方向的巡查请求。')
     document['floors'] = []
     for index, name in enumerate(('一层','二层'),1):
         prefix = f'F{index}'
@@ -38,6 +41,56 @@ def elevator_demo_map():
                 shaft_id='E1',service_floors=['F1','F2'],waiting_id=prefix+'-wait',exit_id=prefix+'-exit')
         _object(floor,'waiting',prefix+'-wait','E1 候梯点',-2,-2,.35,.35,elevator_id=prefix+'-lift')
         _object(floor,'exit',prefix+'-exit','E1 出梯区',2,-2,.8,.8,elevator_id=prefix+'-lift')
+    return document
+
+
+def modeling_showcase():
+    document = elevator_demo_map()
+    document.update(id='inpatient-modeling', name='三层住院病区',
+                    description='三层病房、中央走廊、床旁巡检点及共用电梯。')
+    floors = document['floors']
+    third = deepcopy(floors[1])
+    third.update(id='F3', name='三层')
+    for obj in third['objects']:
+        for key in ('id','wall_id','bed_id','waiting_id','exit_id','elevator_id'):
+            if key in obj:
+                obj[key] = obj[key].replace('F2-', 'F3-')
+    floors.append(third)
+    _shaft_demo(document)
+    for floor in floors:
+        prefix = floor['id']
+        _front(floor, prefix+'-room-west', -3.5, 0, 7, 1.8)
+        _front(floor, prefix+'-room-east', 3.5, 0, 7, 1.8)
+        _object(floor,'wall',prefix+'-partition','病房隔墙',0,2.5,5,.2,rotation=90)
+        _bed(floor,prefix+'-bed-west-1',-5.2,3.2)
+        _bed(floor,prefix+'-bed-west-2',-2.2,3.2)
+        _bed(floor,prefix+'-bed-east-1',1.5,3.2)
+        for index, x in enumerate((-6.2,-1.1,2.55,5.1),1):
+            _furniture(floor,'cabinet',f'{prefix}-cabinet-{index}','床头柜',x,4.3,.5,.5)
+        _furniture(floor,'nurse_station',prefix+'-nurse','医护站',4.8,-3.8,2.2,.8)
+    return document
+
+
+def _shaft_demo(document):
+    floors = document['floors']
+    shaft = dict(kind='elevator', code='LIFT-01', x=5, y=7, length=2.2, width=2.4,
+                 angle=0, door_side='south', door_width=1.2, door_height=2.1,
+                 approach_depth=1, max_load_kg=250, max_robots=1)
+    lift = dict(id='showcase-lift', name=shaft['code'], shaft=shaft, capacity=1, default_width=1.2,
+                served_floors=[level['id'] for level in floors], landings={})
+    document['elevators'] = [lift]
+    for floor in floors:
+        prefix = floor['id']
+        entry = next(obj for obj in floor['objects'] if obj['kind']=='elevator')
+        for key in ('wall_id', 'shaft_id', 'service_floors'):
+            entry.pop(key, None)
+        entry.update(name=shaft['code'], x=-2, y=-2, width=1.2, height=1.2, lift_id=lift['id'])
+        landing = dict(entrance_id=entry['id'], waiting_id=entry['waiting_id'],
+                       exit_id=entry['exit_id'], confirmed=True)
+        lift['landings'][prefix] = landing
+        for key, x, size in (('waiting_id', -2.3, .25), ('exit_id', -1.7, .35)):
+            point = next(obj for obj in floor['objects'] if obj['id']==entry[key])
+            point.update(x=x, y=-3.7, width=size, height=size)
     return document
 
 

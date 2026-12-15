@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "samples": 12,
+  "values": {
+    "batch": {
+      "nearest": 8003.95139,
+      "reserve": 8035.24306,
+      "energy": 8003.95139
+    },
+    "single": {
+      "nearest": 917.83333,
+      "energy": 917.83333
+    },
+    "peer": {
+      "normal": 7708.95,
+      "early": 7771.08333
+    },
+    "cart": {
+      "detour": 897.83333,
+      "wait": 897.0
+    }
+  }
+}

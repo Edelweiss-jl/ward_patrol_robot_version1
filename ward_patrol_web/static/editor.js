@@ -5,7 +5,6 @@ let documentMap, configuration, versions = [], selected = null, history = [], co
 let dragging = null, calibration = null, replay = null, backgroundImage = null, backgroundUrl = null;
 let runningMap = null, pendingRun = null, pendingEndRun = null;
 let replayRequest = 0, replayLoading = false, replayDraft = null;
-const elevatorAccent = '#a96a3a';
 const vehicleColors = {red:['红色','#da4651'],yellow:['黄色','#ecb629'],blue:['蓝色','#3279cf'],
   green:['绿色','#36a269'],purple:['紫色','#894fbc']};
 let vehicleDraft = null, editedFleetRunId = null;
@@ -20,7 +19,11 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const uid = () => crypto.randomUUID().replaceAll('-','');
 const list = value => value.split(',').map(v=>v.trim()).filter(Boolean);
 const floor = () => documentMap.floors.find(f=>f.id===$('floor').value) || documentMap.floors[0];
-const notice = value => {$('notice').textContent = typeof value==='string'?value:JSON.stringify(value,null,2);};
+const notice = value => {
+  const message=$('notice');
+  message.textContent=typeof value==='string'?value:JSON.stringify(value,null,2);
+  message.classList.toggle('workspace-hidden',message.textContent===$('runtime').textContent);
+};
 async function api(path, data, readOptions) {
   const response = await fetch(path, data===undefined?readOptions:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const result = await response.json();
@@ -38,10 +41,13 @@ function options(id, values, chosen) {
   for (const [value,text] of values) {const option=new Option(text,value);element.add(option);}
   if (chosen!==undefined) element.value=chosen;
 }
-function checkpoint() {history.push(clone(documentMap));if(history.length>80)history.shift();}
+function checkpoint() {
+  history.push({map:clone(documentMap),config:clone(configuration),floorId:floor().id});
+  if (history.length>80) history.shift();
+}
 let checkedGeometry = null;
 let compileRevision = 0;
-function dirty() {rememberLiftPlacements(true);liftReports=null;checkedGeometry=null;compileRevision++;documentMap.version=0;delete documentMap.digest;preview=[];syncMapOption();}
+function dirty() {rememberLiftPlacements(true);checkedGeometry=null;compileRevision++;documentMap.version=0;delete documentMap.digest;preview=[];syncMapOption();}
 async function compile() {
   const revision=++compileRevision;
   const map=documentMap;
@@ -101,43 +107,7 @@ function rectangle(o,color,outline=false) {
   else ctx.fillRect(-o.width*t.scale/2,-o.height*t.scale/2,o.width*t.scale,o.height*t.scale);
   ctx.restore();
 }
-function draw() {
-  if(!documentMap)return;ctx.clearRect(0,0,canvas.width,canvas.height);
-  const f=floor(),t=transform();
-  if(f.background) {
-    if(backgroundUrl!==f.background.data){backgroundUrl=f.background.data;backgroundImage=new Image();backgroundImage.onload=draw;backgroundImage.src=backgroundUrl;}
-    if(backgroundImage?.complete){const [x,y]=point(f.background.x,f.background.y);const width=f.background.width_m*t.scale;ctx.globalAlpha=.45;ctx.drawImage(backgroundImage,x,y,width,width*backgroundImage.height/backgroundImage.width);ctx.globalAlpha=1;}
-  }
-  ctx.strokeStyle='#e4ebee';ctx.lineWidth=1;
-  for(let x=-f.width/2;x<=f.width/2;x+=1){ctx.beginPath();ctx.moveTo(...point(x,-f.height/2));ctx.lineTo(...point(x,f.height/2));ctx.stroke();}
-  for(let y=-f.height/2;y<=f.height/2;y+=1){ctx.beginPath();ctx.moveTo(...point(-f.width/2,y));ctx.lineTo(...point(f.width/2,y));ctx.stroke();}
-  const rectangles=compiled.find(c=>c.id===f.id)?.rectangles||f.objects.filter(o=>['wall','bed','furniture'].includes(o.kind));
-  for(const o of rectangles)rectangle(o,o.kind==='wall'?'#596e7b':o.kind==='bed'?'#4a9a9c':'#b39b75');
-  const namedBeds = bedsWithServiceNames(f);
-  for(const o of f.objects){
-    if(o.kind==='wall'||o.kind==='bed'||o.kind==='furniture'){
-      if(o.id===selected) rectangle(o,'#e34d43',true);
-      if(o.kind==='bed' && !namedBeds.has(o.id)) {
-        const [x,y]=point(o.x,o.y);
-        ctx.font='13px sans-serif';ctx.fillStyle='#143849';ctx.fillText(o.name||'病床',x+5,y-8);
-      }
-      continue;
-    }
-    if (o.kind==='elevator') continue;
-    const color={door:'#20a088',parking:'#677cc1',service:'#187d62',forbidden:'#e37e7e',one_way:'#d9b751',single_lane:'#9aa9d888',waiting:'#d4a640',exit:'#69a6b5'}[o.kind];
-    rectangle(o,color,o.kind==='door');
-    if (o.kind==='parking') {
-      if(o.id===selected) rectangle(o,'#e34d43',true);
-      continue;
-    }
-    const [x,y]=point(o.x,o.y);ctx.font='13px sans-serif';ctx.fillStyle='#143849';ctx.fillText(o.name||labels[o.kind],x+5,y-8);
-    if(o.kind==='one_way'){ctx.save();ctx.translate(x,y);ctx.rotate(-(o.rotation||0)*Math.PI/180);ctx.fillText('→',0,4);ctx.restore();}
-    if(o.id===selected)rectangle(o,'#e34d43',true);
-  }
-  drawElevatorEntrances(f,false);
-  for(const route of preview.filter(r=>r.floor_id===f.id&&r.path.length)){ctx.beginPath();ctx.strokeStyle='#187d62';ctx.lineWidth=2;route.path.forEach((p,i)=>i?ctx.lineTo(...point(...p)):ctx.moveTo(...point(...p)));ctx.stroke();}
-  drawFleet(f);
-}
+let draw;
 function field(parent,label,key,value,type='text') {const line=document.createElement('label');line.append(document.createTextNode(label));const input=document.createElement('input');input.id=key;input.type=type;input.value=value??'';line.append(input);parent.append(line);return input;}
 function inspectorInfo(parent,label,value) {
   const row = document.createElement('div');
@@ -172,61 +142,15 @@ function roomNumberError(level,value,exceptId) {
   }
   return '';
 }
-const bedStatuses = [['','未记录'],['vacant','空床位'],['occupied','已有入住']];
-function bedsWithServiceNames(level) {
-  return new Set(level.objects.filter(object=>object.kind==='service' && object.bed_id).map(object=>object.bed_id));
-}
 function bedDisplayName(bed,level) {
   const service = level.objects.find(object=>object.kind==='service' && object.bed_id===bed.id);
   return service ? service.name||'床旁服务点' : bed.name||'病床';
 }
-function addPatientFields(form,status,patient) {
-  const section = document.createElement('fieldset');
-  section.className = 'patient-fields';
-  const title = document.createElement('legend');
-  title.textContent = '入住患者资料';
-  section.append(title);
-  const name = field(section,'姓名','patient-name',patient.name);
-  const age = field(section,'年龄（岁）','patient-age',patient.age,'number');
-  age.min = '0';
-  age.max = '130';
-  age.step = '1';
-  const patientId = field(section,'患者编号','patient-id',patient.id);
-  const sex = inspectorChoice(section,'性别',[
-    ['','请选择'],['female','女'],['male','男'],['other','其他'],['unknown','未说明']
-  ],patient.sex);
-  const diagnosis = field(section,'疾病或诊断','patient-diagnosis',patient.diagnosis);
-  const notes = field(section,'备注（选填）','patient-notes',patient.notes);
-  for (const [input,length] of [[name,80],[patientId,80],[diagnosis,200],[notes,500]]) {
-    input.maxLength=length;
-  }
-  const required=[name,age,patientId,sex,diagnosis];
-  const update = () => {
-    const occupied=status.value==='occupied';
-    section.hidden=!occupied;
-    for (const input of [...required,notes]) {
-      input.disabled=!occupied;
-      input.required=occupied && input!==notes;
-    }
-  };
-  status.onchange=update;
-  form.append(section);
-  update();
-  return () => {
-    if (status.value!=='occupied') return null;
-    const years=Number(age.value);
-    if (!String(age.value).trim() || !Number.isInteger(years) || years<0 || years>130) {
-      throw Error('年龄须为 0 至 130 之间的整数。');
-    }
-    const record={name:name.value.trim(),age:years,id:patientId.value.trim(),sex:sex.value,
-      diagnosis:diagnosis.value.trim()};
-    if (!record.name || !record.id || !record.sex || !record.diagnosis) {
-      throw Error('请填写姓名、患者编号、性别和疾病或诊断。');
-    }
-    if (notes.value.trim()) record.notes=notes.value.trim();
-    return record;
-  };
+function openBedManagement() {
+  window.open($('overviewBeds').href,'_blank','noopener');
 }
+$('manageBeds').onclick=openBedManagement;
+
 function clearCopiedPatient(object) {
   if (object.kind!=='bed') return;
   delete object.patient;
@@ -247,31 +171,25 @@ function addBedProperties(form,level,bed,services) {
     room.setAttribute('list',list.id);
     form.append(list);
   }
-  const status = inspectorChoice(form,'床位状态',bedStatuses,bed.bed_status);
-  if (!status.value) status.value='';
-  const patient = addPatientFields(form,status,bed.patient||{});
+  inspectorInfo(form,'入住资料','保存地图后，在巡查任务 → 床位管理中维护');
   if (!services.length) inspectorInfo(form,'床旁服务点','未关联');
   const names = services.map((service,index)=>inspectorName(form,
     services.length===1?'床旁服务点名称':'床旁服务点 '+(index+1)+' 名称','obj-service-'+index,service));
   return () => {
-    const record = patient();
     if (services.length) delete bed.name;
     bed.room_name = room.value.trim();
-    bed.bed_status = status.value;
-    if (record) bed.patient = record;
-    else delete bed.patient;
     services.forEach((service,index)=>{service.name=names[index].value.trim();});
   };
 }
 function addGeometryFields(form,object) {
-  const fields = object.kind==='door' ? {width:'门宽（米）'}
+  const fields = object.kind==='door' ? {width:'门宽（米）',door_height:'门净高（米）'}
     : object.kind==='elevator' && object.wall_id ? {width:'入口宽度（米）'}
     : {x:'X（米）',y:'Y（米）',width:'宽（米）',height:'深（米）',rotation:'旋转角度'};
   const inputs = Object.entries(fields).map(([key,label])=>{
-      const input = field(form,label,'obj-'+key,object[key] ?? (key==='rotation'?0:null),'number');
+      const input = field(form,label,'obj-'+key,object[key] ?? (key==='door_height'?2.1:key==='rotation'?0:null),'number');
       input.step = 'any';
       input.required = true;
-      if (key==='width' || key==='height') input.min = '0.01';
+      if (key==='width' || key==='height' || key==='door_height') input.min = '0.01';
       return [key,input];
     });
   return () => Object.fromEntries(inputs.map(([key,input])=>[key,Number(input.value)]));
@@ -289,18 +207,132 @@ function parkingNumbers(level) {
   }
   return numbers;
 }
+function addChargerProperties(form,level,point,parkingNumber,prefix='obj') {
+  const enabled=field(form,'允许充电',prefix+'-charger','','checkbox');
+  enabled.checked=!!point.charger || point.parking_charge!==false;
+  const settings=document.createElement('div');
+  form.append(settings);
+  const shared=field(settings,'改为专用共享桩（不固定停车）',prefix+'-shared','','checkbox');
+  shared.checked=!!point.charger;
+  shared.disabled=configuration.instances.some(v=>v.floor_id===level.id && v.parking_id===point.id);
+  const number=field(settings,'充电桩编号',prefix+'-charger-number',point.charger?.number || '');
+  number.maxLength=24;
+  number.placeholder='默认沿用停车点编号';
+  const rate=numericSetting(settings,'充电速率（百分点/仿真分钟）',prefix+'-charger-rate',point.charger?.rate ?? point.parking_rate ?? 20,0.01,100);
+  const synchronize=()=>{
+    settings.hidden=!enabled.checked;
+    number.closest('label').hidden=!shared.checked;
+    number.disabled=!enabled.checked||!shared.checked;
+    rate.disabled=!enabled.checked;
+  };
+  enabled.onchange=shared.onchange=synchronize;
+  synchronize();
+  return ()=>{
+    if (!enabled.checked) return {parking_charge:false};
+    if (shared.checked && configuration.instances.some(vehicle=>vehicle.floor_id===level.id && vehicle.parking_id===point.id)) {
+      throw Error('请先解除车辆对此停车点的固定分配');
+    }
+    if (!Number.isFinite(rate.valueAsNumber) || rate.valueAsNumber<=0 || rate.valueAsNumber>100) {
+      throw Error('充电速率须大于 0 且不超过 100');
+    }
+    return shared.checked?{charger:{number:number.value.trim() || parkingNumber(),rate:rate.valueAsNumber}}:
+      {parking_charge:true,parking_rate:rate.valueAsNumber};
+  };
+}
+
+function applyPowerSettings(point,power) {
+  delete point.charger;
+  delete point.parking_rate;
+  delete point.parking_charge;
+  Object.assign(point,power,{asset:power.charger?'charger':'parking'});
+}
+
+$('openChargerSettings').onclick=()=>{
+  if (!documentMap || replay) return;
+  const map=documentMap, level=floor(), dialog=$('chargerSettings'), form=$('chargerSettingsForm');
+  const choice=$('chargerParkingPoint'), fields=$('chargerSettingsFields');
+  const status=$('chargerSettingsStatus'), submit=$('applyChargerSettings');
+  const points=level.objects.filter(point=>point.kind==='parking');
+  const numbers=parkingNumbers(level);
+  const fixed=new Set(configuration.instances.filter(vehicle=>vehicle.floor_id===level.id).map(vehicle=>vehicle.parking_id));
+  $('chargerSettingsTitle').textContent=level.name+' · 充电桩设置';
+  choice.replaceChildren();
+  for (const point of points) {
+    const label=numbers.get(point.id)+(point.charger?' · '+point.charger.number+'（充电桩）'
+      : (fixed.has(point.id)?' · 固定车位':'')+(point.parking_charge===false?' · 不充电':' · 可充电'));
+    const option=new Option(label,point.id);
+    choice.add(option);
+  }
+  const initial=[...choice.options].find(option=>!option.disabled && option.value===selected);
+  choice.value=initial?.value || [...choice.options].find(option=>!option.disabled)?.value || '';
+  choice.disabled=!choice.value;
+  let readCharger=null, dockX, dockY;
+  const update=()=>{
+    fields.replaceChildren();
+    const point=points.find(item=>item.id===choice.value);
+    submit.disabled=!point;
+    if(point) {
+      dockX=numericSetting(fields,'位置 X（米）','dockX',point.x,-level.width/2,level.width/2);
+      dockY=numericSetting(fields,'位置 Y（米）','dockY',point.y,-level.height/2,level.height/2);
+      dockX.required=dockY.required=true;
+    }
+    readCharger=point?addChargerProperties(fields,level,point,()=>numbers.get(point.id),'dialog'):null;
+    status.textContent=point?(fixed.has(point.id)?'已分配车位可直接充电。如需改为专用共享桩，请先解除分配。':'')
+      :'本层还没有停车点。请先从物品栏拖入停车点。';
+  };
+  choice.onchange=update;
+  const apply=async event=>{
+    event.preventDefault();
+    const point=points.find(item=>item.id===choice.value);
+    if (!dialog.open || submit.disabled || !point || !readCharger) return;
+    submit.disabled=choice.disabled=true;
+    const isCurrent=()=>dialog.open && form.onsubmit===apply;
+    try {
+      const charger=readCharger();
+      const candidate=clone(map);
+      const updated=candidate.floors.find(item=>item.id===level.id).objects.find(item=>item.id===point.id);
+      updated.x=dockX.valueAsNumber;
+      updated.y=dockY.valueAsNumber;
+      applyPowerSettings(updated,charger);
+      const validation=await api('/api/maps/validate',candidate);
+      if (!isCurrent() || documentMap!==map || floor()!==level) return;
+      if (!validation.valid) throw Error([...validation.structure,...validation.geometry].join('\n'));
+      checkpoint();
+      point.asset=updated.asset;
+      point.x=updated.x;
+      point.y=updated.y;
+      applyPowerSettings(point,charger);
+      selected=point.id;
+      dirty();
+      dialog.close();
+      refresh();
+      await compile();
+      notice('停车充电设置已应用，请保存地图版本。');
+    } catch (error) {
+      if (isCurrent()) status.textContent=error.message;
+    } finally {
+      if (isCurrent()) submit.disabled=choice.disabled=false;
+    }
+  };
+  form.onsubmit=apply;
+  update();
+  dialog.showModal();
+};
+$('closeChargerSettings').onclick=()=>$('chargerSettings').close();
+
 function addOtherProperties(form,level,object) {
   const service = object.kind==='service';
   const parkingNumber = object.kind==='parking'
     ? field(form,'停车点编号','obj-parking-number',parkingNumbers(level).get(object.id)) : null;
   if (parkingNumber) {parkingNumber.required=true;parkingNumber.maxLength=24;}
+  const charger = parkingNumber && addChargerProperties(form,level,object,()=>parkingNumber.value.trim());
   const name = inspectorName(form,service?'服务点名称':'名称','obj-name',object);
   if (service) {
     const bed = level.objects.find(item=>item.kind==='bed' && item.id===object.bed_id);
     if (bed) {
       inspectorInfo(form,'床旁关联','已关联病床');
       inspectorInfo(form,'所属病房',bed.room_name||'未记录');
-      inspectorInfo(form,'床位状态',bedStatuses.find(([key])=>key===bed.bed_status)?.[1]||'未记录');
+      inspectorInfo(form,'入住资料','巡查任务 → 床位管理');
     }
   }
   const room = object.kind==='door' ? field(form,'病房编号','obj-room-number',object.room_number) : null;
@@ -312,24 +344,6 @@ function addOtherProperties(form,level,object) {
   if (object.kind==='door' || (object.kind==='elevator' && object.wall_id)) {
     const wall = level.objects.find(item=>item.id===object.wall_id);
     inspectorInfo(form,'所属墙体',wall?.name||(wall?'墙体':'未关联'));
-  }
-  const refs = [];
-  let liftChoice;
-  if (object.kind==='elevator') {
-    const settings=document.createElement('details');
-    const summary=document.createElement('summary');
-    summary.textContent='入口关联';
-    settings.append(summary);
-    form.append(settings);
-    liftChoice=inspectorChoice(settings,'所属电梯',[...liftChoices(level.id,object.id),['','新建一部电梯']],object.lift_id);
-    const manage=liftButton('管理整部电梯',()=>openElevatorManager(object.lift_id));settings.append(manage);
-    for (const [key,kind] of [['waiting_id','waiting'],['exit_id','exit']]) {
-      const choices = level.objects.filter(item=>item.kind===kind)
-        .map((item,index)=>[item.id,(item.name||labels[kind])+'（'+(index+1)+'）']);
-      const input = inspectorChoice(settings,labels[kind],[['','请选择'],...choices],object[key]);
-      input.required = true;
-      refs.push([key,input]);
-    }
   }
   const models = document.createElement('details');
   const summary = document.createElement('summary');
@@ -344,6 +358,7 @@ function addOtherProperties(form,level,object) {
   return () => {
     const roomNumber = room?.value.trim();
     const number = parkingNumber?.value.trim();
+    const chargerSettings = charger ? charger() : null;
     if (parkingNumber) {
       if (!number || number.length>24) throw Error('停车点编号须为 1 至 24 个字符');
       if ([...parkingNumbers(level)].some(([id,value])=>id!==object.id && value.toLowerCase()===number.toLowerCase())) {
@@ -357,12 +372,9 @@ function addOtherProperties(form,level,object) {
     const original = clone(object);
     Object.assign(object,geometry(),{name:name.value.trim()});
     if (number) object.parking_number = number;
+    if (charger) applyPowerSettings(object,chargerSettings);
     if (roomNumber) object.room_number = roomNumber;
     else if (room) delete object.room_number;
-    for (const [key,input] of refs) object[key]=input.value;
-    if (object.kind==='elevator') {
-      managedLiftId=attachLiftLanding(documentMap,level.id,object.id,liftChoice.value);
-    }
     const known = new Set(modelChoices.map(([id])=>id));
     object.models = [...(object.models||[]).filter(id=>!known.has(id)),
       ...modelChoices.filter(([,input])=>input.checked).map(([id])=>id)];
@@ -379,6 +391,19 @@ function inspector() {
     target.textContent='选择画布对象';
     return;
   }
+  if (['elevator','waiting','exit'].includes(object.kind)) {
+    const entry=object.elevator_id?level.objects.find(item=>item.id===object.elevator_id):object;
+    const lift=documentMap.elevators.find(item=>item.id===entry?.lift_id);
+    target.textContent=lift?.name||'电梯井道';
+    if (lift && !replay) {
+      const edit=document.createElement('button');
+      edit.type='button';
+      edit.textContent='编辑电梯井道';
+      edit.onclick=()=>openWardShaft(lift.id);
+      target.append(edit);
+    }
+    return;
+  }
   const title = document.createElement('p');
   title.textContent = object.kind==='bed'?'病床资料':object.kind==='service'?'服务点资料':labels[object.kind];
   const form = document.createElement('form');
@@ -391,12 +416,6 @@ function inspector() {
   save.textContent = '应用属性';
   save.disabled = !!replay;
   form.append(save);
-  if (!replay && object.kind==='elevator') {
-    const lift = documentMap.elevators.find(item=>item.id===object.lift_id);
-    if (canConfirmLiftLanding(lift,level.id)) {
-      form.append(liftButton('在地图上查看入口',()=>showLiftLandingPrompt(object.id)));
-    }
-  }
   form.onsubmit = async event => {
     event.preventDefault();
     if (replay || floor()!==level || selected!==object.id) return;
@@ -443,11 +462,10 @@ canvas.onpointerdown=event=>{
   if(kind==='select'){const obj=hit(pos);selected=obj?.id;inspector();if(obj){checkpoint();dragging={object:obj,position:pos,original:clone(obj)};canvas.setPointerCapture(event.pointerId);}draw();return;}
   const parent=floor().objects.find(o=>o.id===selected);
   if(kind==='door'&&parent?.kind!=='wall'){notice('先选择墙，再选择门工具');return;}
-  checkpoint();const sizes={wall:[4,.2],door:[1,.2],bed:[1,2],furniture:[1,1],parking:[.25,.25],service:[.25,.25],elevator:[1.5,1.5],waiting:[.3,.3],exit:[1.5,1.5],forbidden:[2,2],one_way:[3,1.5]};
+  checkpoint();const sizes={wall:[4,.2],door:[1,.2],bed:[1,2],furniture:[1,1],parking:[.25,.25],service:[.25,.25],forbidden:[2,2],one_way:[3,1.5]};
   const obj={id:uid(),kind,x:snap(pos[0]),y:snap(pos[1]),width:sizes[kind][0],height:sizes[kind][1],rotation:0,name:labels[kind]};
   if(kind==='door'){Object.assign(obj,{wall_id:parent.id,x:parent.x,y:parent.y,rotation:parent.rotation,height:parent.height});}
   if(kind==='service'&&parent?.kind==='bed')obj.bed_id=parent.id;
-  if(kind==='elevator')obj.service_floors=[floor().id];
   floor().objects.push(obj);selected=obj.id;$('tool').value='select';dirty();refresh();compile().catch(e=>notice(e.message));
 };
 canvas.onpointermove=event=>{if(!dragging)return;const pos=world(event),obj=dragging.object,before=clone(obj);obj.x=snap(dragging.original.x+pos[0]-dragging.position[0]);obj.y=snap(dragging.original.y+pos[1]-dragging.position[1]);moveDoors(before,obj);dirty();draw();};
@@ -473,11 +491,12 @@ function renderFloorTabs() {
   const signature = JSON.stringify(documentMap.floors.map(f=>[f.id,f.name]));
   if (tabs.dataset.floors!==signature) {
     tabs.replaceChildren();
-    for (const level of documentMap.floors) {
+    for (const [index,level] of documentMap.floors.entries()) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.floor = level.id;
-      button.textContent = level.name;
+      button.textContent = (index+1)+'F';
+      button.setAttribute('aria-label',level.name);
       button.title = level.name;
       button.onclick = () => {
         if ($('floor').value===level.id && !buildingOverview) return;
@@ -489,16 +508,14 @@ function renderFloorTabs() {
     tabs.dataset.floors = signature;
   }
   for (const button of tabs.children) {
-    const current = button.dataset.floor===active.id;
+    const current = !buildingOverview && button.dataset.floor===active.id;
     button.setAttribute('aria-pressed',String(current));
-    if (current && (button.offsetLeft<tabs.scrollLeft ||
-        button.offsetLeft+button.offsetWidth>tabs.scrollLeft+tabs.clientWidth)) {
-      tabs.scrollLeft = button.offsetLeft;
-    }
   }
 }
 $('floor').onchange=()=>{
+  window.closeWardWalk?.(false);
   if (buildingOverview) setBuildingOverview(false);
+  Object.assign(camera,cameraDefaults);
   selected = null;
   closeFloorNameForm();
   refresh();
@@ -552,6 +569,7 @@ function closeMapNameForm() {
 }
 function syncMapOption() {
   const saved = $('mapList');
+  const overview = $('overviewMapList');
   const templates = $('mapTemplateList');
   const key = documentMap.version ? mapVersionKey(documentMap) : '';
   const available = isAvailableMapVersion(documentMap);
@@ -563,6 +581,18 @@ function syncMapOption() {
   $('renameMap').disabled = !!replay || unavailable;
   $('openMapManager').disabled = !!replay;
   saved.value = available && !template ? key : '';
+  overview.value = saved.value;
+  $('overviewBeds').href = saved.value
+    ? '/beds?' + new URLSearchParams({map_id:documentMap.id,version:documentMap.version})
+    : '/beds';
+  $('mapCanvasPanel').classList.toggle('empty-ward',!key && overview.options.length<=1 &&
+    !documentMap.floors.some(level=>level.objects.length));
+  overview.disabled = !!replay || overview.options.length<=1;
+  if (overview.options[0]) {
+    const name=mapDisplayName(documentMap)||'未命名病区';
+    overview.options[0].textContent = overview.value ? '选择已保存地图' :
+      !key ? name+' · 草稿' : template ? name+' · 模板' : name;
+  }
   templates.value = available && template ? key : '';
   if (saved.options[0]) {
     let label = saved.options.length>1 ? '选择已保存地图' : '暂无已保存地图';
@@ -581,23 +611,32 @@ function syncMapOption() {
   $('saveMap').textContent = template ? '保存为地图' : '保存新版本';
 }
 function mapOptions() {
-  const idsByName = new Map();
+  const idsByName = new Map(), savedLabelCounts = new Map();
   for (const map of versions) {
     const name=map.display_name||map.name;
     if (!idsByName.has(name)) idsByName.set(name,new Set());
     idsByName.get(name).add(map.id);
+    if (!isHospitalTemplate(map)) {
+      const label=name+' · v'+map.version;
+      savedLabelCounts.set(label,(savedLabelCounts.get(label)||0)+1);
+    }
   }
-  const templates = [], saved = [];
+  const templates = [], saved = [], overview = [];
   const sorted = [...versions].sort((a,b)=>a.id.localeCompare(b.id) || b.version-a.version);
   for (const map of sorted) {
     const name=map.display_name||map.name;
     const suffix = idsByName.get(name).size>1 ? ' · '+map.id.slice(0,8) : '';
     if (isHospitalTemplate(map)) templates.push([mapVersionKey(map),name+suffix]);
-    else saved.push([mapVersionKey(map),name]);
+    else {
+      saved.push([mapVersionKey(map),name]);
+      const label=name+' · v'+map.version;
+      overview.push([mapVersionKey(map),savedLabelCounts.get(label)>1 ? label+' · '+map.id.slice(0,8) : label]);
+    }
   }
   options('mapList',[['','选择已保存地图'],...saved]);
   options('mapTemplateList',[['','选择地图模板'],...templates]);
-  for (const id of ['mapList','mapTemplateList']) $(id).options[0].disabled = true;
+  options('overviewMapList',[['','选择已保存地图'],...overview]);
+  for (const id of ['mapList','mapTemplateList','overviewMapList']) $(id).options[0].disabled = true;
   syncMapOption();
 }
 
@@ -757,24 +796,30 @@ function renderMapManagers() {
 }
 
 async function openMapVersion(event) {
+  window.closeWardWalk?.(false);
   const version = versions.find(map=>mapVersionKey(map)===event.target.value);
   if (!version || replay) return;
   checkpoint();
-  documentMap = clone(version);
-  delete documentMap.display_name;
+  const map=clone(version);
+  delete map.display_name;
+  documentMap=map;
   selected = null;
   preview = [];
   compiled = [];
   setBuildMode('select');
+  const view=document.body.dataset.workspaceView;
+  if (['overview','map','monitor'].includes(view)) setBuildingOverview(true);
   refresh();
-  notice('已切换至 '+mapDisplayName(version)+' v'+version.version+'。'+(version.description || '')+
+  if (view==='overview') notice('');
+  else notice('已切换至 '+mapDisplayName(version)+' v'+version.version+'。'+(version.description || '')+
     (isHospitalTemplate(version) ? '点击「从此模板建图」创建独立草稿。' : ''));
   try {
     await compile();
   } catch (error) {
-    notice('地图已切换，几何加载失败：'+error.message);
+    if (documentMap===map) notice('地图已切换，几何加载失败：'+error.message);
   }
 }
+$('overviewMapList').onchange = openMapVersion;
 $('mapList').onchange = openMapVersion;
 $('mapTemplateList').onchange = openMapVersion;
 $('renameMap').onclick = () => {
@@ -856,10 +901,6 @@ action('exportMap',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(d
 $('importMap').onchange=async event=>{try{const data=JSON.parse(await event.target.files[0].text());const check=await api('/api/maps/validate',data);if(!check.valid){notice(check);return;}checkpoint();documentMap=data;dirty();refresh();await compile();}catch(error){notice(error.message);}};
 action('addFloor',()=>{checkpoint();const f={id:'F-'+uid().slice(0,8),name:'楼层 '+(documentMap.floors.length+1),width:20,height:16,objects:[],background:null};documentMap.floors.push(f);dirty();refresh();$('floor').value=f.id;refresh();});
 action('copyFloor',async()=>{checkpoint();documentMap=await api('/api/maps/copy-floor',{map:documentMap,floor_id:floor().id});dirty();refresh();$('floor').value=documentMap.floors.at(-1).id;refresh();await compile();});
-action('resizeFloor',async()=>{checkpoint();floor().width=Number($('floorWidth').value);floor().height=Number($('floorHeight').value);dirty();await compile();});
-action('undo',async()=>{if(history.length){documentMap=history.pop();selected=null;refresh();await compile();}});
-action('deleteObject',async()=>{checkpoint();floor().objects=floor().objects.filter(o=>o.id!==selected);selected=null;dirty();refresh();await compile();});
-action('rotate',async()=>{const obj=floor().objects.find(o=>o.id===selected);if(obj){checkpoint();const before=clone(obj);obj.rotation=(obj.rotation+15)%360;moveDoors(before,obj);dirty();refresh();await compile();}});
 $('background').onchange=event=>{const file=event.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{checkpoint();floor().background={data:reader.result,width_m:floor().width,x:-floor().width/2,y:floor().height/2};dirty();draw();};reader.readAsDataURL(file);};
 action('calibrate',()=>{if(!floor().background)throw Error('请先上传底图');calibration=[];notice('依次点击底图上已知距离的两个点');});
 action('clearBackground',()=>{checkpoint();floor().background=null;dirty();draw();});
@@ -876,7 +917,9 @@ function configOptions(focusVehicleId) {
   refreshModelOptions();
   options('instance',[['',''],...configuration.instances.map(i=>[i.id,i.id])],vehicle);
   options('assignedRobot',[['','自动分配'],...configuration.instances.filter(i=>i.enabled!==false && i.parking_id).map(i=>[i.id,i.id])]);
-  options('template',configuration.templates.map((t,i)=>[String(i),t.name]));
+  configuration.templates ??= [];
+  options('template',configuration.templates.flatMap((t,i)=>compatibleTask(t.task)?[[String(i),t.name]]:[]));
+  $('useTemplate').disabled=!$('template').options.length;
   instanceForm();
   renderFleetQueue(focusVehicleId);
 }
@@ -898,6 +941,43 @@ function setModelEditorVisible(visible) {
 const sensorFields={range:['测距范围（米）',.5,20],frequency:['测距更新（次/秒）',1,30],
   fov:['测距视野（度）',45,360],rays:['射线数量',9,181],noise:['测距噪声（米）',0,.5],
   dropout:['丢测概率',0,1],delay:['测距延迟（秒）',0,3],ttl:['观测有效期（秒）',.25,10]};
+function readRobotAppearance() {
+  return {body:$('model-appearance-body').value,height:Number($('model-appearance-height').value),
+    color:$('model-appearance-color').value};
+}
+
+function addModelAppearance(form,model) {
+  const appearance=wardRobotBody(model);
+  const group=document.createElement('fieldset');
+  group.className='model-appearance';
+  const legend=document.createElement('legend');
+  legend.textContent='车身建模';
+  group.append(legend);
+  const body=inspectorChoice(group,'车身类型',Object.entries(wardRobotPresets).map(
+    ([key,preset])=>[key,preset.label]),appearance.body);
+  body.id='model-appearance-body';
+  numericSetting(group,'外观总高（米）','model-appearance-height',appearance.height,.2,2);
+  field(group,'车身颜色','model-appearance-color',appearance.color,'color');
+  const preview=document.createElement('canvas');
+  preview.width=288;
+  preview.height=170;
+  preview.setAttribute('aria-label','当前车型三维预览');
+  group.append(preview);
+  form.append(group);
+  const drawPreview=()=>{
+    const candidate={...model,appearance:readRobotAppearance()};
+    for (const key of ['width','length']) {
+      const value=Number($('model-'+key).value);
+      if (value>0 && Number.isFinite(value)) candidate[key]=value;
+    }
+    candidate.appearance.height=Math.max(.2,Math.min(2,candidate.appearance.height));
+    drawWardModelPreview(preview,candidate);
+  };
+  group.addEventListener('input',drawPreview);
+  for (const key of ['width','length']) $('model-'+key).addEventListener('input',drawPreview);
+  drawPreview();
+}
+
 function modelForm() {
   const model=modelDraft || configuration.models.find(item=>item.id===$('model').value);
   const form=$('modelForm');
@@ -911,6 +991,7 @@ function modelForm() {
   for (const [key,label] of Object.entries(modelBasics)) {
     numericSetting(form,label,'model-'+key,model[key],0);
   }
+  addModelAppearance(form,model);
   const turning=inspectorChoice(form,'行驶方式',[
     ['differential','先转向再行驶'],['holonomic','可横移']
   ],model.turning);
@@ -1016,6 +1097,7 @@ function applyModelList(models, selectedId) {
     options('instance-model_id',models.map(item=>[item.id,item.name||item.id]),instanceModel.value);
   }
   renderFleetQueue();
+  renderWorkbench();
   draw();
 }
 modelAction('saveModel',async()=>{
@@ -1034,6 +1116,8 @@ modelAction('saveModel',async()=>{
     }
     model[key]=value;
   }
+  model.appearance=readRobotAppearance();
+  if (model.appearance.height<.2 || model.appearance.height>2) throw Error('外观总高须在 0.2 至 2 米之间');
   model.turning=$('model-turning').value;
   model.capabilities=(model.capabilities||[]).filter(key=>!Object.hasOwn(capabilityNames,key));
   for (const key of Object.keys(capabilityNames)) {
@@ -1120,9 +1204,10 @@ function instanceForm() {
   };
   numericSetting(form,'初始电量（%）','instance-battery_percent',instance.battery_percent??100,0,100);
   numericSetting(form,'最低安全电量（%）','instance-safety_battery_percent',instance.safety_battery_percent??20,0,100);
+  numericSetting(form,'停车充电阈值（%）','instance-parking_charge_percent',instance.parking_charge_percent??50,0,100);
   const hint=document.createElement('p');
   hint.className='muted';
-  hint.textContent='电量不足以到站并保留安全电量时，车辆会暂缓接单。';
+  hint.textContent='停在自己的可充电车位且电量不高于阈值时充至 100%。安全电量加 5 个百分点和路线续航保护仍有效。保存车队配置后重新准备巡查生效。';
   form.append(hint);
   const enabled=field(form,'启用','instance-enabled','','checkbox');
   enabled.checked=instance.enabled!==false;
@@ -1133,7 +1218,7 @@ $('instanceEditor').addEventListener('cancel',event=>{
 });
 function freeParkingPoints(level,instances) {
   const reserved = new Set(instances.filter(item=>item.floor_id===level.id).map(item=>item.parking_id));
-  return level.objects.filter(item=>item.kind==='parking' && !reserved.has(item.id));
+  return level.objects.filter(item=>item.kind==='parking' && !item.charger && !reserved.has(item.id));
 }
 function openVehicle(id) {
   if (replay) return;
@@ -1158,12 +1243,12 @@ function renderFleetQueue(focusId) {
   }
   for (const instance of configuration.instances) {
     const level=documentMap.floors.find(item=>item.id===instance.floor_id);
-    const parking=level?.objects.find(item=>item.kind==='parking' && item.id===instance.parking_id);
+    const parking=level?.objects.find(item=>item.kind==='parking' && !item.charger && item.id===instance.parking_id);
     const model=configuration.models.find(item=>item.id===instance.model_id);
     const entry=document.createElement('button');
     entry.type='button';
     entry.textContent=[instance.id,model?.name||'未选车型',level?.name||'未分配楼层',
-      parking?parkingNumbers(level).get(parking.id):'待分配停车点',
+      parking?parkingNumbers(level).get(parking.id)+(parking.parking_charge===false?' · 不充电':' · ≤ '+(instance.parking_charge_percent??50)+'% 充电'):'待分配停车点',
       vehicleColors[instance.color||'blue']?.[0]||'蓝色',instance.enabled===false?'停用':'已启用'].join(' · ');
     entry.disabled=!!replay;
     entry.setAttribute('aria-haspopup','dialog');
@@ -1188,8 +1273,8 @@ action('newInstance',()=>{
   const model=configuration.models.find(item=>item.id===$('model').value) || configuration.models[0];
   if (!model) throw Error('请先添加车型');
   const ids=new Set(configuration.instances.map(item=>item.id));
-  let index=1;
-  while (ids.has('R'+index)) index++;
+  const usedSerials=[...ids].filter(id=>/^R[0-9]+$/.test(id)).map(id=>Number(id.slice(1)));
+  const index=Math.max(configuration.robot_serial||0,0,...usedSerials)+1;
   vehicleDraft={id:'R'+index,model_id:model.id,floor_id:level.id,
     pose:parking?[parking.x,parking.y,0]:[0,0,0],parking_id:parking?.id||'',
     enabled:true,battery_percent:100,safety_battery_percent:20,color:'blue'};
@@ -1210,7 +1295,7 @@ action('saveInstance',()=>{
   if (!instance.id || !instance.model_id) throw Error('请填写车辆编号并选择车型');
   if ((creating || instance.enabled) && !instance.parking_id) throw Error('请先选择初始楼层和停车点');
   if (instance.parking_id && !documentMap.floors.some(level=>level.id===instance.floor_id &&
-      level.objects.some(point=>point.kind==='parking' && point.id===instance.parking_id))) {
+      level.objects.some(point=>point.kind==='parking' && !point.charger && point.id===instance.parking_id))) {
     throw Error('请选择该楼层的停车点');
   }
   if (instance.parking_id && configuration.instances.some((item,i)=>i!==index &&
@@ -1218,15 +1303,21 @@ action('saveInstance',()=>{
     throw Error('这个停车点已分配给另一台车，每个停车点只能停一台车。');
   }
   if (configuration.instances.some((item,i)=>item.id===instance.id && i!==index)) throw Error('车辆编号重复');
-  for (const key of ['battery_percent','safety_battery_percent']) {
+  for (const key of ['battery_percent','safety_battery_percent','parking_charge_percent']) {
     const raw=$('instance-'+key).value.trim(), value=Number(raw);
-    if (!raw || !Number.isFinite(value) || value<0 || value>100) throw Error('初始电量和最低安全电量须在 0 至 100% 之间');
+    if (!raw || !Number.isFinite(value) || value<0 || value>100) throw Error('电量和充电阈值须在 0 至 100% 之间');
+    if(key==='safety_battery_percent'&&value>=100)throw Error('最低安全电量须小于 100%');
     instance[key]=value;
   }
   if (!Object.hasOwn(vehicleColors,instance.color)) throw Error('请选择车身颜色');
   checkpoint();
   editedFleetRunId=state?.run_id;
-  if (creating) configuration.instances.push(instance);
+  if (creating) {
+    configuration.instances.push(instance);
+    if (/^R[0-9]+$/.test(instance.id)) {
+      configuration.robot_serial=Math.max(configuration.robot_serial||0,Number(instance.id.slice(1)));
+    }
+  }
   else configuration.instances[index]=instance;
   closeVehicleEditor();
   configOptions(instance.id);
@@ -1255,7 +1346,6 @@ action('deleteInstance',()=>{
   const detail = updatedTemplates ? '。'+updatedTemplates+' 个关联任务模板已改为自动分配' : '';
   notice('已删除车辆 '+id+detail+'。点击「保存车队配置」保留变更。');
 });
-action('saveConfig',async()=>notice(await api('/api/editor/config',configuration)));
 action('start',async()=>{
   if (!documentMap.version) throw Error('请先保存地图版本');
   if (!isAvailableMapVersion(documentMap)) throw Error('当前版本已移出列表。请恢复此版本、选择可用版本或保存新版本。');
@@ -1290,9 +1380,30 @@ const taskPriorityLabels={1:'高',0:'中','-1':'低'};
 function taskPriorityLevel(priority) {
   return Math.sign(Number(priority)) || 0;
 }
+let nativeTasks=false;
+function compatibleTask(task) {
+  return !nativeTasks || (task?.service==='dwell' && !task.release && task.deadline==null && !task.capabilities?.length);
+}
+function configureTaskForm(capabilities) {
+  nativeTasks=capabilities.engine==='zhongyi';
+  if (!nativeTasks) {
+    if (!capabilities.mqtt) $('serviceType').querySelector('[value=mqtt]').textContent='本地模拟采样';
+    return;
+  }
+  for (const [key,value] of Object.entries({deadline:'',release:0,capabilities:'',count:1,period:0,serviceType:'dwell'})) {
+    const input=$(key);
+    input.value=value;
+    input.disabled=true;
+    input.closest('label').hidden=true;
+  }
+  $('scheduleHint').hidden=true;
+  $('taskEngineHint').hidden=false;
+  $('taskEngineHint').textContent='中医引擎 · 单次床旁停留，可选多个床位。启动巡查后自动下发。';
+  $('sceneObstacleKind').replaceChildren(new Option('推车','cart'),new Option('随机行走人员','person'));
+}
 function taskFields(){return {content:$('content').value,service:$('serviceType').value,duration:Number($('duration').value),release:Number($('release').value),priority:Number($('priority').value),deadline:$('deadline').value===''?null:Number($('deadline').value),capabilities:list($('capabilities').value),robot_id:$('assignedRobot').value||null};}
 action('saveTemplate',async()=>{configuration.templates.push({name:$('templateName').value||'任务模板',task:taskFields()});await api('/api/editor/config',configuration);configOptions();});
-action('useTemplate',()=>{const task=configuration.templates[Number($('template').value)]?.task;if(!task)return;for(const key of ['content','duration','release','deadline'])$(key).value=task[key]??'';$('priority').value=String(taskPriorityLevel(task.priority));$('serviceType').value=task.service;$('capabilities').value=task.capabilities.join(',');$('assignedRobot').value=task.robot_id||'';});
+action('useTemplate',()=>{const task=configuration.templates[Number($('template').value)]?.task;if(!task||!compatibleTask(task)||!$('template').value)return;for(const key of ['content','duration','release','deadline'])$(key).value=task[key]??'';$('priority').value=String(taskPriorityLevel(task.priority));$('serviceType').value=task.service;$('capabilities').value=(task.capabilities||[]).join(',');$('assignedRobot').value=task.robot_id||'';});
 function taskDestinations() {
   return documentMap.floors.flatMap(level=>level.objects.filter(object=>object.kind==='service')
     .map(service=>{
@@ -1618,7 +1729,7 @@ function readEditorTask() {
     throw Error('每项任务最多包含 1000 个床位巡检项，发布间隔须为非负数。');
   }
   const labels=new Map(taskDestinations().map(bed=>[bed.id,bed.label]));
-  return {request_id:taskRequestId,map_id:documentMap.id,beds,bed_labels:beds.map(id=>labels.get(id)),
+  return {request_id:taskRequestId,map_id:documentMap.id,version:documentMap.version,beds,bed_labels:beds.map(id=>labels.get(id)),
     notes:$('taskNotes').value,
     count,period,task:taskFields()};
 }
@@ -1693,7 +1804,9 @@ async function saveEditorTask() {
   const record=readEditorTask();
   let saved;
   try {
-    saved=await api('/api/editor/tasks',{action:'save',record});
+    const setup=nativeTasks && documentMap.version && configuration.instances.some(i=>i.enabled!==false)
+      ? {version:documentMap.version,models:configuration.models,instances:configuration.instances} : undefined;
+    saved=await api('/api/editor/tasks',{action:'save',record,setup});
   } catch (error) {
     if (taskRequestId===record.request_id && error.conflicts) {
       highlightTaskBedConflicts(error.conflicts.map(item=>item.bed_id));
@@ -1744,7 +1857,7 @@ async function deleteSavedTask(record, permanent=false) {
   return result;
 }
 
-const taskQueueStatus={pending:'待分配',assigned:'执行中',completed:'已完成',cancelled:'已取消',expired:'已超时'};
+const taskQueueStatus={blocked:'受阻',failed:'失败',pending:'待分配',assigned:'执行中',completed:'已完成',cancelled:'已取消',expired:'已超时'};
 function setTaskQueueCount(id,label,count) {
   const button=$(id+'Button');
   const title=label+'（'+count+' 项）';
@@ -1812,6 +1925,7 @@ function renderSavedTasks(records,groups) {
       visitStates.every(value=>['completed','cancelled','expired'].includes(value));
     let status=record.request_id && record.status!=='published'?'待分配':statuses[record.status];
     if (record.completed || (total && done===total)) status='已完成';
+    else if (visitStates.includes('blocked')) status='受阻';
     else if (visitStates.includes('assigned')) status='执行中';
     else if (visitStates.includes('pending')) status='待分配';
     else if (ended && visitStates.every(value=>value==='cancelled')) status='已取消';
@@ -1835,6 +1949,18 @@ function renderSavedTasks(records,groups) {
       row.append(label);
     }
     detail.append(summary);
+    if(record.resumed_from && !replay) {
+      const remaining=total-Object.keys(record.retained_visit_states||{}).length;
+      const retained=Object.values(record.retained_visit_states||{}).filter(v=>v==='completed').length;
+      const text=record.status==='queued'?'启动新巡查后续检 '+remaining+' 个巡检项':'已接续巡查';
+      detail.append(workspaceElement('p','muted','上次完成 '+retained+' 项 · '+text));
+      if(record.status==='queued')summary.textContent+=' · 待续检';
+      for(const [index,run] of (record.previous_runs||[record.resumed_from]).entries()){
+        const back=workspaceElement('button','','回看中断前记录 '+(index+1));
+        back.onclick=()=>openArchivedTaskRun(run).catch(error=>notice(error.message));
+        detail.append(back);
+      }
+    }
     appendTaskRecordDetails(detail,record,{displayNumber,status,progress,showBeds:!visits.length,waiting});
     if (visits.length) appendTaskVisitDetails(detail,visits,labelsById,reasons,waiting);
     if (!replay && record.map_id) {
@@ -1847,6 +1973,17 @@ function renderSavedTasks(records,groups) {
       remove.onclick=()=>handleTaskAction(()=>deleteSavedTask(record));
       const actions=document.createElement('div');
       actions.className='bar';
+      if (record.status==='published' && (record.completed || (total && done===total)) && !record.archived && record.task?.content!=='异常复检') {
+        const again=workspaceElement('button','','重新执行');
+        again.type='button';
+        again.onclick=()=>handleTaskAction(async()=>{
+          const saved=await api('/api/editor/tasks',{action:'rerun',map_id:record.map_id,
+            id:record.id,version:documentMap.version,request_id:uid()});
+          await loadTaskRecords();
+          taskFeedback('已创建待分配任务 '+(saved.display_number||saved.id)+'，原记录已保留。');
+        });
+        actions.append(again);
+      }
       actions.append(remove);
       if (record.status==='published' && ended) {
         const permanentDelete=document.createElement('button');
@@ -1880,7 +2017,7 @@ function appendTaskRecordDetails(parent,record,{displayNumber,status,progress,sh
   metadata.className='task-detail-fields';
   const fields=[['任务编号',displayNumber],['优先级',taskPriorityLabels[taskPriorityLevel(record.task.priority)]],
     ['截止时间',record.task.deadline==null?'未设置':record.task.deadline+' 仿真秒'],
-    ['整单状态',status],['完成床位数',progress]];
+    [replay?'本次运行状态':'整单状态',status],[replay?'本次完成床位数':'完成床位数',progress]];
   if (record.created_at) fields.push(['创建时间',formatTaskCreation(record.created_at)]);
   for (const [label,value] of fields) {
     const title=document.createElement('dt'), text=document.createElement('dd');
@@ -1898,16 +2035,20 @@ function appendTaskRecordDetails(parent,record,{displayNumber,status,progress,sh
   const items=document.createElement('ul');
   items.className='task-list';
   const conflicts=new Map((record.bed_conflicts||[]).map(item=>[item.bed_id,item.task_number]));
-  for (const [index,label] of (showBeds?record.bed_labels||[]:[]).entries()) {
+  for (const [index,label] of (record.bed_labels||[]).entries()) {
+    const retained=Object.entries(record.retained_visit_states||{}).filter(([key])=>Number(key)%record.beds.length===index);
+    if(!showBeds && !retained.length)continue;
     const item=document.createElement('li');
     const owner=conflicts.get(record.beds[index]);
     const reason=owner?'重复选择（未完成任务 '+owner+'）':
       status.startsWith('待分配')?(record.error||waiting):'';
-    item.textContent=[label,reason].filter(Boolean).join(' · ');
+    const prior=retained.map(([,value])=>taskQueueStatus[value]||value).join('、');
+    const rest=retained.length<(record.count||1)?reason:'';
+    item.textContent=[label,prior?'上次巡查'+prior:'',rest].filter(Boolean).join(' · ');
     if (owner) item.classList.add('duplicate-task-bed');
     items.append(item);
   }
-  if (showBeds) parent.append(items);
+  if (items.childElementCount) parent.append(items);
   if (record.error) {
     const error=document.createElement('p');
     error.textContent=record.error;
@@ -1923,7 +2064,7 @@ function appendTaskVisitDetails(detail,visits,labelsById,reasons,waiting) {
     const title=document.createElement('strong');
     title.textContent=labelsById.get(task.bed_id)||task.bed_id;
     const info=document.createElement('p');
-    const reason=reasons[task.task_id]||(task.status==='pending'?waiting:'');
+    const reason=task.reason||reasons[task.task_id]||(task.status==='pending'?waiting:'');
     const planned=task.status==='pending'?state?.dispatch_plan?.[task.task_id]:null;
     info.textContent=[task.robot_id||(planned?'预排 '+planned.robot_id+' · 队列第 '+planned.sequence+' 床':'未分配车辆'),
       taskQueueStatus[task.status]||task.status,
@@ -1933,7 +2074,7 @@ function appendTaskVisitDetails(detail,visits,labelsById,reasons,waiting) {
       planned?.group_id?'床位组 '+planned.group_id:'',
       planned?.deadline_risk?'预计超过截止时间':'',reason].filter(Boolean).join(' · ');
     item.append(title,info);
-    if (!replay && task.status!=='completed') {
+    if (!replay && !nativeTasks && task.status!=='completed') {
       const buttons=document.createElement('div');
       buttons.className='bar';
       const actions=[['取消','cancel_task'],['重试','retry_task']];
@@ -1966,7 +2107,7 @@ function editorRunStatus() {
   if (pendingEndRun && pendingEndRun.runId===state?.run_id) return '正在结束巡查并保存记录…';
   if (!viewingCurrentRun() || !state.started) {
     return state?.map_id && viewingCurrentRun()
-      ? '已准备巡查。发布任务后自动开始计时，也可在运行监控中手动启动。'
+      ? '已准备巡查。请在运行监控中点击「启动巡查」，队列会自动下发。'
       : '地图已保存。需要仿真时，点「准备巡查」。';
   }
   const planning=state.planning;
@@ -1975,7 +2116,7 @@ function editorRunStatus() {
   return (state.paused?'巡查已暂停':'巡查进行中')+' · 已运行 '+Math.floor(state.elapsed)+' 秒'+planText;
 }
 const elevatorModes={enabled:'可用',out_of_service:'停用',fault:'故障'};
-const elevatorPhases={idle:'停靠',repositioning:'空梯接车',permission:'已放行',boarding:'等待同乘',riding:'载客运行',at_exit:'等待出梯',exiting:'车辆正在出梯'};
+const elevatorPhases={idle:'停靠',moving:'运行中',repositioning:'空梯接车',permission:'已放行',boarding:'等待同乘',riding:'载客运行',at_exit:'等待出梯',exiting:'车辆正在出梯'};
 function updateElevatorExitOptions() {
   const lift=state?.elevators?.find(item=>item.id===$('runningElevator').value);
   const choice=$('runningElevatorExit');
@@ -2000,11 +2141,14 @@ function renderElevatorMonitor(visible) {
       lift.external_busy_until>state.elapsed?'共享占用剩余 '+Math.ceil(lift.external_busy_until-state.elapsed)+' 秒':'',
       lift.service_direction===1?'上行批次':lift.service_direction===-1?'下行批次':'',
       riders.length?'乘车 '+riders.join('、'):'',
+      lift.passenger_id?'乘梯 '+lift.passenger_id:'',
       lift.waiting_robot_ids.length?'候梯 '+lift.waiting_robot_ids.join('、'):'',
       lift.blocked_exit_floors.length?'出口堵塞 '+lift.blocked_exit_floors.map(floorName).join('、'):''].filter(Boolean).join(' · ');
   }).join('\n');
   if ($('elevatorStatus').textContent!==status) $('elevatorStatus').textContent=status;
-  $('elevatorControls').hidden=!!replay;
+  $('elevatorControls').hidden=!!replay || state.engine==='zhongyi';
+  const debug=$('elevatorControls').closest('details');
+  if (debug) debug.hidden=state.engine==='zhongyi';
   const picker=$('runningElevator');
   const ids=lifts.map(item=>item.id);
   const key=JSON.stringify([state.run_id,ids]);
@@ -2014,6 +2158,7 @@ function renderElevatorMonitor(visible) {
     picker.dataset.lifts=key;
     updateElevatorExitOptions();
   }
+  $('elevatorTimeline').hidden=state.engine==='zhongyi';
   $('elevatorTimeline').href='/api/run-elevators?run_id='+encodeURIComponent(state.run_id);
 }
 for (const [id,mode] of [['enableElevator','enabled'],['disableElevator','out_of_service'],['faultElevator','fault']]) {
@@ -2039,13 +2184,109 @@ action('applyDispatchPolicy',async()=>{
   pendingPolicyCommand={id:result.command_id,run_id:state.run_id};
   $('dispatchPolicyFeedback').textContent='已提交，等待运行器复核。';
 });
+const policyNames={baseline:'常规',previous:'原联合',dispatch:'派车',local:'避障',team:'协同',combined:'联合',
+  fixed_rules:'规则＋固定',batch_only:'仅批次',rules:'纯规则',constant:'固定方案',batch:'批次调度'};
+$('deepMode').onchange=()=>{$('lightSwitches').hidden=!!$('deepMode').value;};
+$('trainingResults').ontoggle=async()=>{
+  if(!$('trainingResults').open)return;
+  try {
+    const {history,comparison,selected,pretraining,constant}=await api('/api/learning/report');
+    if(!history?.length)throw Error('没有已评估的深度模型');
+    const values=history.map(r=>r.reward), lo=Math.min(...values), hi=Math.max(...values);
+    $('trainingSummary').textContent=(pretraining?pretraining+' 轮预训练 + ':'')+
+      history.reduce((s,r)=>s+r.episodes,0)+' 轮训练 · '+history.length+' 批 · '+
+      (selected?'验证选用第 '+selected+' 批':'末批平均回报 '+values.at(-1).toFixed(2))+
+      (constant?' · 验证集平均回报（越高越好） · 固定方案为'+constant:'');
+    const ctx=$('rewardChart').getContext('2d');
+    ctx.clearRect(0,0,600,210);
+    ctx.font='20px sans-serif';ctx.fillStyle='#536e68';ctx.lineWidth=1;
+    for(let i=0;i<=2;i++){
+      const y=24+i*74;
+      ctx.fillText((hi-(hi-lo)*i/2).toFixed(1),4,y+6);
+      ctx.strokeStyle='#d6e6df';ctx.beginPath();ctx.moveTo(76,y);ctx.lineTo(590,y);ctx.stroke();
+    }
+    ctx.beginPath();ctx.strokeStyle='#116e5b';ctx.lineWidth=4;
+    values.forEach((v,i)=>ctx.lineTo(76+510*i/Math.max(1,values.length-1),24+148*(hi-v)/(hi-lo||1)));
+    ctx.stroke();ctx.fillText('第 1 批',76,204);ctx.fillText('第 '+history.length+' 批',482,204);
+    $('stressSelector').hidden=$('demoSelector').hidden=!comparison.previous;
+    $('stressSuite').onchange=()=>{
+      const suite=$('stressSuite').value;
+      $('demoNote').textContent=comparison.previous?
+        (suite?'回放所选场景的首轮。':'默认回放四车混行。')+' 紫色为行人，切换策略可对照同一场景。':'';
+      $('policyRows').replaceChildren();
+      for(const [id,all] of Object.entries(comparison)){
+        const runs=all.filter(run=>!suite||run.suite===suite);
+        if(!runs.length)continue;
+        const row=$('policyRows').insertRow();
+        const sum=k=>runs.reduce((s,r)=>s+r[k],0);
+        for(const value of [policyNames[id],sum('completed')+'/'+(6*runs.length),(sum('ticks')/4/runs.length).toFixed(1),(sum('waits')/4/runs.length).toFixed(1),sum('blocked')])
+          row.insertCell().textContent=value;
+      }
+    };
+    $('stressSuite').onchange();
+  } catch(e){$('trainingSummary').textContent=e.message;}
+};
+action('demoReplay',async()=>{
+  await switchWorkspace('replay');
+  if(workspaceView!=='replay')return;
+  await loadWorkspaceReplay('training-demo');
+  if(replay?.id==='training-demo'&&workspaceView==='replay'){
+    setBuildingOverview(true);
+    $('playFrames').click();
+  }
+});
+action('applyLearning',async()=>{
+  if(replay || !viewingCurrentRun() || !state.learning) throw Error('当前巡查不可用');
+  const heads=$('deepMode').value.split(',').filter(Boolean);
+  const result=await command({action:'set_learning',run_id:state.run_id,
+    heads,dispatch:!heads.length&&$('learnDispatch').checked,avoidance:!heads.length&&$('learnAvoidance').checked});
+  $('learningPanel').dataset.pending=result.command_id;
+  $('learningFeedback').textContent='正在应用策略…';
+});
+function renderLearning(settings) {
+  const panel=$('learningPanel');
+  panel.hidden=!settings;
+  if(!settings)return;
+  const heads=settings.heads||[];
+  const stamp=JSON.stringify([state.run_id,!!settings.dispatch,!!settings.avoidance,heads]);
+  if(panel.dataset.stamp!==stamp){
+    $('learningFeedback').textContent='';
+    panel.dataset.stamp=stamp;
+    $('deepMode').value=heads.join(',');
+    $('deepMode').onchange();
+    $('learnDispatch').checked=!!settings.dispatch;
+    $('learnAvoidance').checked=!!settings.avoidance;
+  }
+  for(const key of ['dispatch','avoidance']){
+    const label=settings[key]?'已开启':'已关闭';
+    const detail=settings[key+'_last']|| (key==='dispatch'?'仅在多辆车可接单时选择':'遇车或推车阻挡时选择');
+    $(key+'Decisions').textContent=label+' · '+(settings[key+'_count']||0)+' 次决策 · '+detail;
+  }
+  const decisions=heads.length===3 && settings.stats?.batch ? ['batch',...heads] : heads;
+  $('deepDecisions').textContent=decisions.map(h=>{
+    const stat=settings.stats?.[h];
+    return policyNames[h]+' '+(stat?.count||0)+' 次'+(stat?' · '+stat.last:'');
+  }).join(' / ');
+  for(const id of ['learnDispatch','learnAvoidance']) $(id).disabled=!settings.available||state.ended;
+  $('deepMode').disabled=!settings.deep_available||state.ended;
+  $('trainingResults').hidden=!settings.deep_available;
+  $('applyLearning').disabled=state.ended;
+  if(panel.dataset.pending){
+    const event=state.events?.find(e=>e.command_id===panel.dataset.pending);
+    if(event){
+      $('learningFeedback').textContent=event.event==='command_applied'?'已应用到本次巡查。':event.reason;
+      delete panel.dataset.pending;
+    }
+  }
+}
 function renderDispatchPolicy(current) {
   const panel=$('dispatchPolicyPanel');
   const prepared=current && !replay && !!state?.map_id;
   const policy=prepared?state.dispatch_policy:null;
   const hint=$('dispatchPolicyUnavailable');
   $('dispatchPolicyForm').hidden=!policy;
-  hint.hidden=!!policy;
+  renderLearning(prepared?state.learning:null);
+  hint.hidden=!!policy||!!(prepared&&state.learning);
   if (!policy) {
     let message='请先在「车队配置」中点击「准备当前地图」。准备完成后即可调整调度偏好。';
     if (prepared) message='当前运行未提供调度参数。请确认服务版本后重新准备巡查。';
@@ -2124,7 +2365,11 @@ action('pickObstaclePosition',()=>{
 });
 $('sceneObstacleKind').onchange=()=>{
   const kind=$('sceneObstacleKind').value;
-  $('sceneExtra').hidden=kind==='cart';
+  $('sceneExtra').hidden=kind==='cart'||state?.engine==='zhongyi';
+  if (state?.engine==='zhongyi') {
+    $('sceneObstacleId').value=kind==='person'?'person-1':'cart-1';
+    $('saveSceneObstacle').textContent=kind==='person'?'添加行人':'添加或移动';
+  }
   $('sceneExtraXLabel').textContent=kind==='person'?'终点 X（可选）':'封路宽（米）';
   $('sceneExtraYLabel').textContent=kind==='person'?'终点 Y（可选）':'封路深（米）';
 };
@@ -2143,7 +2388,7 @@ async function sendSceneCommand(remove) {
   if (!remove) {
     Object.assign(input,{kind,floor_id:floor().id,x:sceneNumber('sceneObstacleX'),y:sceneNumber('sceneObstacleY')});
     if (kind==='closure') Object.assign(input,{width:sceneNumber('sceneExtraX'),height:sceneNumber('sceneExtraY')});
-    if (kind==='person' && ($('sceneExtraX').value || $('sceneExtraY').value)) {
+    if (kind==='person' && state.engine!=='zhongyi' && ($('sceneExtraX').value || $('sceneExtraY').value)) {
       input.target=[sceneNumber('sceneExtraX'),sceneNumber('sceneExtraY')];
     }
   }
@@ -2158,21 +2403,60 @@ for (const [id,remove] of [['saveSceneObstacle',false],['removeSceneObstacle',tr
   });
 }
 
+function selectedScanRobot() {
+  if (!workspaceAllowsPerceptionView() || $('toggleScan').getAttribute('aria-pressed')!=='true') return '';
+  return robotPerceptionView()?$('perceptionRobot').value:$('scanRobot').value;
+}
+
+$('toggleScan').onclick=()=>{
+  const button=$('toggleScan');
+  button.setAttribute('aria-pressed',String(button.getAttribute('aria-pressed')!=='true'));
+  renderState();
+};
+$('scanRobot').onchange=()=>{
+  const id=$('scanRobot').value;
+  if (id==='*') $('perceptionView').value='global';
+  else if (robotPerceptionView()) $('perceptionRobot').value=id;
+  const robot=state?.robots?.find(item=>item.id===id);
+  if (!buildingOverview && robot?.floor_id && robot.floor_id!==floor().id) {
+    $('floor').value=robot.floor_id;
+    $('floor').onchange();
+  }
+  renderState();
+};
+
+function renderScanLegend(scans) {
+  const visible=scans.filter(s=>buildingOverview||s.floor_id===floor().id);
+  $('scanLegend').hidden=!visible.length;
+  if (!visible.length) return;
+  const beams=visible.flatMap(s=>s.beams);
+  const hits=beams.filter(beam=>beam.kind!=='free').length;
+  const text=visible.length+' 台 · 命中 '+hits+' / '+beams.length;
+  if ($('scanSummary').textContent!==text) $('scanSummary').textContent=text;
+}
+
 function renderPerceptionMonitor(visible) {
   const observations=visible?state?.perception:null;
-  $('perceptionMonitor').hidden=!observations;
-  if (!observations) return;
+  const ids=Object.keys(observations||{});
+  const showControls=ids.length>0 && workspaceAllowsPerceptionView();
+  $('scanControls').hidden=!showControls;
+  $('perceptionMonitor').hidden=!ids.length;
+  if (!ids.length) return;
   $('obstacleControls').hidden=!!replay;
-  const pick=$('perceptionRobot'), ids=Object.keys(observations);
+  const pick=$('perceptionRobot');
   const key=JSON.stringify(ids);
   if (pick.dataset.robots!==key) {
     options('perceptionRobot',ids.map(id=>[id,id]),ids.includes(pick.value)?pick.value:ids[0]||'');
     pick.dataset.robots=key;
+    const choice=$('scanRobot');
+    options('scanRobot',[['*','全部车辆'],...ids.map(id=>[id,id])],ids.includes(choice.value)?choice.value:'*');
+    choice.hidden=ids.length<2;
   }
   const local=observations[pick.value], scan=local?.scan;
   const metrics=robotPerceptionView()?null:state.perception_metrics?.[pick.value];
   const text=[pick.value,local?.decision,
     scan?'扫描步 '+scan.step:'等待扫描',
+    state.engine==='zhongyi'?'测距射线显示模拟回波':
     robotPerceptionView()?'绿格为空闲，橙格为观测到的移动障碍，其余未确认':'全景显示场景障碍与管理封路',
     metrics?.min_clearance!=null?'最小间距 '+metrics.min_clearance+' m':'',
     metrics?'接触步 '+metrics.contact_steps+' · 动态障碍拦截 '+metrics.truth_interventions+' · 多车联锁 '+(metrics.vehicle_guard_steps||0):''].filter(Boolean).join(' · ');
@@ -2187,18 +2471,72 @@ function renderPerceptionMonitor(visible) {
   }
 }
 
+let visitorCommand=null;
+function renderVisitors(locked) {
+  const panel=$('liveVisitors');
+  panel.hidden=locked || state?.engine!=='zhongyi' || state.ended;
+  if(panel.hidden)return;
+  const list=$('visitorList'), items=state.dynamic_obstacles||[];
+  const level=id=>documentMap.floors.find(f=>f.id===id)?.name||'';
+  const stamp=JSON.stringify([state.run_id,items.map(o=>o.id)]);
+  if(list.dataset.key!==stamp){
+    const old=list.value;
+    list.replaceChildren(...(items.length?items.map(o=>new Option(o.id,o.id)):[new Option('暂无投放','')]));
+    if(items.some(o=>o.id===old)) list.value=old;
+    list.dataset.key=stamp;
+  }
+  items.forEach((o,i)=>{
+    const text=[o.id,level(o.floor_id),o.status,o.target_floor_id?'→ '+level(o.target_floor_id):''].filter(Boolean).join(' · ');
+    if(list.options[i].text!==text)list.options[i].text=text;
+  });
+  list.disabled=$('removeVisitor').disabled=!items.length;
+  const hint=(buildingOverview?'整栋随机投放':floor().name+'内投放')+' · 行人自主选路，可乘梯换层'+
+    (!state.started||state.paused?' · 运行后开始移动':'');
+  if($('visitorHint').textContent!==hint)$('visitorHint').textContent=hint;
+  if(panel.dataset.run!==state.run_id){
+    panel.dataset.run=state.run_id;
+    $('visitorResult').textContent='';
+    visitorCommand=null;
+  }
+  if(visitorCommand){
+    const event=state.events?.findLast(e=>e.command_id===visitorCommand);
+    if(event){
+      $('visitorResult').textContent=event.event==='command_rejected'?event.reason:'已生效';
+      visitorCommand=null;
+    }
+  }
+}
+for(const [id,kind] of [['randomCart','cart'],['randomPerson','person'],['removeVisitor',null]]){
+  action(id,async()=>{
+    if(replay||!viewingCurrentRun()||state.ended)throw Error('请先准备当前地图');
+    const request=kind?{action:'random_obstacle',kind,floor_id:buildingOverview?null:floor().id}:
+      {action:'remove_obstacle',id:$('visitorList').value};
+    $('visitorResult').textContent='正在提交…';
+    visitorCommand=(await command({...request,run_id:state.run_id})).command_id;
+  },error=>{$('visitorResult').textContent=error.message;});
+}
+
 function renderState() {
   if (!documentMap) return;
+  syncIssues();
   const current = viewingCurrentRun();
   const status = $('runtime');
   const message = editorRunStatus();
   if (status.textContent!==message) status.textContent = message;
   const controlsLocked=!!replay || !current || !!pendingRun || !!pendingEndRun;
+  renderVisitors(controlsLocked);
   $('pause').disabled = controlsLocked || !state?.started || !!state.paused;
   $('resume').disabled = controlsLocked || (!state?.map_id && !state?.started) || (!!state?.started && !state.paused);
   $('resume').textContent = state?.started || state?.ended ? '继续' : '启动巡查';
   $('endRun').disabled = controlsLocked || !state?.started;
   $('speed').disabled = controlsLocked;
+  const drive=$('driveSpeed');
+  if(drive){
+    drive.closest('label').hidden=state?.engine!=='zhongyi';
+    drive.disabled=controlsLocked;
+    if(document.activeElement!==drive)drive.value=String(state?.drive_speed??2);
+    if(document.activeElement!==$('speed'))$('speed').value=String(state?.speed??1);
+  }
   const visible = current || !!replay;
   const batteryText = visible ? (state?.robots||[]).filter(robot=>typeof robot.battery_percent==='number')
     .map(robot=>robot.id+' 电量 '+robot.battery_percent+'%（最低 '+robot.safety_battery_percent+'%）').join(' · ') : '';
@@ -2227,19 +2565,26 @@ function renderState() {
     ? (state.events||[]).slice(-35).map(e=>`${e.event_id} 步${e.step} ${e.event} ${e.task_id||''} ${e.reason||''}`).join('\n') : '';
   draw();
 }
-action('refreshRuns',async()=>options('runs',(await api('/api/runs')).map(id=>[id,id])));
-function cancelReplayLoad() {replayRequest++;replayLoading=false;}
+function cancelReplayLoad() {
+  if(typeof stopPlayback==='function')stopPlayback();
+  replayRequest++;replayLoading=false;
+}
 function captureReplayDraft() {
-  return {floor:floor().id,selected,beds:[...taskBeds],mapId:taskMapId,requestId:taskRequestId,
+  return {liveState:typeof state==='undefined'?null:state,floor:floor().id,selected,beds:[...taskBeds],mapId:taskMapId,requestId:taskRequestId,
     notes:$('taskNotes').value,taskOpen:!$('taskEditor').hidden,queueOpen:!$('savedTaskQueue').hidden,
     inspector:[...$('inspector').querySelectorAll('input[id],select[id],textarea[id]')].map(input=>
       ({id:input.id,value:input.value,checked:input.checked}))};
 }
-action('loadReplay',async()=>{
+action('loadReplay',()=>loadWorkspaceReplay($('runs').value));
+async function loadWorkspaceReplay(run){
+  cancelReplayLoad();
   const request=++replayRequest;replayLoading=true;
   if(typeof renderWorkbench==='function')renderWorkbench();
   try {
-    const loaded=await api('/api/replay?run_id='+encodeURIComponent($('runs').value));
+    const loaded=await api(run==='training-demo'?'/api/learning/replay?'+new URLSearchParams({
+      suite:$('stressSuite').value||'mixed',mode:$('demoPolicy').value
+    }):'/api/replay?run_id='+encodeURIComponent(run)+'&start=0');
+    loaded.id=run;loaded.total??=loaded.snapshots.length;loaded.start??=0;
     if(request!==replayRequest)return;
     if(!replay){runningMap=clone(documentMap);replayDraft=captureReplayDraft();}
     replay=loaded;
@@ -2250,17 +2595,70 @@ action('loadReplay',async()=>{
         objects:[...old.boxes.map((b,i)=>({id:'old-'+i,kind:'furniture',x:b.x,y:b.y,width:b.sx,height:b.sy,rotation:0})),
           ...old.stops.map(([id,p])=>({id,kind:'service',x:p[0],y:p[1],width:.2,height:.2,rotation:0}))]}]};
     }
-    $('replaySlider').max=Math.max(0,replay.snapshots.length-1);$('replaySlider').value=0;selected=null;
+    $('replaySlider').max=Math.max(0,replay.total-1);$('replaySlider').value=0;selected=null;
     refresh();await compile();if(request===replayRequest)showReplay();
   } finally {
     if(request===replayRequest){replayLoading=false;if(typeof renderWorkbench==='function')renderWorkbench();}
   }
-});
-function showReplay(){if(!replay)return;const index=Number($('replaySlider').value);state=clone(replay.snapshots[index]||{});if(!state.robots){notice('该运行没有保存快照');return;}state.events=replay.events.filter(e=>e.step<=state.step);$('replayInfo').textContent=`原地图版本 ${documentMap.version} · 快照 ${index+1}/${replay.snapshots.length}`;renderState();}
-$('replaySlider').oninput=showReplay;
+}
+function showReplay() {
+  if(!replay)return;
+  const index=Number($('replaySlider').value);
+  $('frameControls').hidden=!replay.total;
+  const snapshot=replay.snapshots[index-replay.start];
+  if(!snapshot?.robots){$('replayInfo').textContent='该帧没有有效记录';return;}
+  state=clone(snapshot);
+  state.events=replay.events.filter(e=>e.step<=state.step);
+  $('replayInfo').textContent='原地图版本 '+documentMap.version+' · 快照 '+(index+1)+'/'+replay.total+
+    ' · 仿真 '+Number(state.elapsed||0).toFixed(2)+' 秒';
+  if(replay.id==='training-demo'){
+    const people=state.dynamic_obstacles.filter(o=>o.kind==='person').length;
+    $('replayInfo').textContent=policyNames[replay.mode]+'演示 · '+state.robots.length+' 车 · '+people+' 名行人 · '+$('replayInfo').textContent+' · '+
+      Object.entries(state.learning.stats).map(([h,s])=>policyNames[h]+' '+s.count+' 次 · '+s.last).join(' / ');
+  }
+  renderState();
+}
+let playbackTimer,playing=false,seekRequest=0;
+function stopPlayback(){
+  clearTimeout(playbackTimer);playing=false;seekRequest++;
+  $('playFrames').textContent='播放';
+  $('frameControls').hidden=!replay;
+}
+async function seekFrame(target) {
+  const current=replay, request=++seekRequest;
+  if(!current?.total)return;
+  const index=Math.max(0,Math.min(current.total-1,target));
+  $('replaySlider').value=index;
+  if(index<current.start || index>=current.start+current.snapshots.length) {
+    $('replayInfo').textContent='正在读取快照 '+(index+1);
+    try {
+      const page=await api('/api/replay?run_id='+encodeURIComponent(current.id)+'&start='+Math.floor(index/32)*32);
+      if(current!==replay||request!==seekRequest)return;
+      current.start=page.start;current.snapshots=page.snapshots;
+    } catch(error){
+      if(request===seekRequest){stopPlayback();$('replayInfo').textContent=error.message;}
+      return;
+    }
+  }
+  showReplay();
+  if(playing && index+1<current.total)playbackTimer=setTimeout(()=>seekFrame(index+1),250);
+  else stopPlayback();
+}
+$('playFrames').onclick=()=>{
+  if(playing)return stopPlayback();
+  playing=true;$('playFrames').textContent='暂停播放';
+  const index=Number($('replaySlider').value);
+  seekFrame(index+1>=replay.total?0:index+1);
+};
+$('replaySlider').oninput=()=>{stopPlayback();seekFrame(Number($('replaySlider').value));};
+for(const [id,step] of [['prevFrame',-1],['nextFrame',1],['lastFrame',Infinity]]) {
+  $(id).onclick=()=>{stopPlayback();seekFrame(Number($('replaySlider').value)+step);};
+}
 action('exitReplay',async()=>{
-  cancelReplayLoad();replay=null;if(runningMap)documentMap=runningMap;runningMap=null;
-  const draft=replayDraft;replayDraft=null;selected=draft?.selected||null;refresh(draft?.floor);
+  cancelReplayLoad();replay=null;if($('frameControls'))$('frameControls').hidden=true;if(runningMap)documentMap=runningMap;runningMap=null;
+  const draft=replayDraft;replayDraft=null;
+  if(draft && 'liveState' in draft)state=draft.liveState;
+  selected=draft?.selected||null;refresh(draft?.floor);
   if(draft) {
     taskBeds.clear();for(const bed of draft.beds)taskBeds.add(bed);
     taskMapId=draft.mapId;taskRequestId=draft.requestId;$('taskNotes').value=draft.notes;
@@ -2268,23 +2666,44 @@ action('exitReplay',async()=>{
     for(const value of draft.inspector){const input=$(value.id);if(input){input.value=value.value;if(input.type==='checkbox')input.checked=value.checked;}}
   }
   await compile();
+  if(typeof renderState==='function')renderState();
 });
 async function initialize(){
-  [versions,configuration]=await Promise.all([api('/api/maps'),api('/api/editor/config')]);
+  const [maps,config,capabilities]=await Promise.all([api('/api/maps'),api('/api/editor/config'),api('/api/capabilities').catch(()=>api('/api/state'))]);
+  versions=maps;
+  configuration=config;
+  configureTaskForm(capabilities);
   const lastSelected=localStorage.getItem('ward-editor-map-version');
-  const corridor=versions.filter(m=>m.id==='corridor').sort((a,b)=>b.version-a.version);
-  const initialMap=versions.find(m=>mapVersionKey(m)===lastSelected)||corridor[0]||versions[0];
+  const savedMaps=versions.filter(m=>!isHospitalTemplate(m));
+  const enabled=configuration.instances.filter(car=>car.enabled!==false && car.parking_id);
+  const compatible=map=>enabled.length>0 && enabled.every(car=>map.floors.some(level=>
+    level.id===car.floor_id && level.objects.some(o=>o.kind==='parking' && !o.charger && o.id===car.parking_id)));
+  const fleetMap=savedMaps.filter(compatible).sort((a,b)=>b.version-a.version)[0];
+  const initialMap=savedMaps.find(m=>mapVersionKey(m)===lastSelected)||fleetMap||savedMaps[0];
+  if (!initialMap) localStorage.removeItem('ward-editor-map-version');
   documentMap=initialMap ? clone(initialMap) : await api('/api/maps/blank',{name:'自定义病区'});
-  delete documentMap.display_name;mapOptions();refresh();configOptions();await compile();
-  notice('选择已有版本或从空白地图开始。保存地图后配置车辆并预览。');
+  delete documentMap.display_name;mapOptions();refresh();configOptions();
+  if (['overview','map','monitor'].includes(document.body.dataset.workspaceView)) setBuildingOverview(true);
+  await compile();
+  notice('');
   const events=new EventSource('/api/stream');
   events.onopen=()=>{if(typeof workspaceSetConnection==='function')workspaceSetConnection(true);};
   events.onerror=()=>{if(typeof workspaceSetConnection==='function')workspaceSetConnection(false);};
   events.onmessage=event=>{
-    if(replay)return;
+    if(replay){
+      if(replayDraft){
+        replayDraft.liveState=JSON.parse(event.data);
+        renderMqtt(replayDraft.liveState.mqtt_status,true);
+      }
+      return;
+    }
     const previous=state;
     state=JSON.parse(event.data);
     if(state.error){notice(state.error);return;}
+    if(pendingRun && state.preparation_error){
+      pendingRun=null;
+      notice('准备巡查失败：'+state.preparation_error);
+    }
     if(pendingEndRun) {
       const result=pendingEndRun.commandId && state.events?.findLast(item=>
         item.command_id===pendingEndRun.commandId && item.event==='command_rejected');
@@ -2292,12 +2711,15 @@ async function initialize(){
       if(result) notice(result.reason==='unsupported command'
         ? '当前工作台服务尚未加载结束功能，请重启服务后重试。' : result.reason);
     }
+    if(previous?.run_id && previous.run_id!==state.run_id) {
+      loadTaskRecords().catch(error=>taskFeedback(error.message));
+    }
     if(state.ended && matchesCurrentMapRun() && (!previous?.ended || previous.run_id!==state.run_id)) {
       notice('本次巡查已结束，记录已保存。');
       loadTaskRecords().catch(error=>taskFeedback(error.message));
     }
     if(pendingRun&&state.run_id!==pendingRun.previousRun&&state.map_id===pendingRun.id&&state.map_version===pendingRun.version){
-      pendingRun=null;notice('已准备巡查。发布任务后，仿真才会开始计时。');
+      pendingRun=null;notice('已准备巡查。请在运行监控中点击「启动巡查」。');
     }
     if(state.robots)renderState();
   };

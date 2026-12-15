@@ -3,15 +3,9 @@
 *{box-sizing:border-box}body{margin:0;background:#eef2f5;color:#233747;font:14px 'Segoe UI',sans-serif}header{background:#153b4b;color:white;padding:14px 22px;display:flex;gap:20px;align-items:center}header a{color:white}h1{font-size:21px;margin:0}button,input,select,textarea{font:inherit;padding:6px;border:1px solid #bccbd1;border-radius:5px}button{cursor:pointer;background:white}button:hover{background:#e2f1ef}button.primary{background:#167364;color:white}label{display:inline-flex;gap:5px;align-items:center;margin:4px 5px 4px 0}input[type=number]{width:76px}input.short{width:110px}textarea{width:100%;min-height:80px}main{display:grid;grid-template-columns:minmax(550px,1fr) 380px;gap:12px;padding:12px}section,.panel{background:white;border-radius:8px;padding:12px;margin-bottom:12px}h2{font-size:16px;margin:5px 0 10px}canvas{width:100%;background:#fbfcfc;touch-action:none;border:1px solid #cedae0}#notice{white-space:pre-wrap;padding:12px;background:#e3f0ed;max-height:180px;overflow:auto}#notice:empty{display:none}#inspector label{display:flex;justify-content:space-between}#inspector input{width:210px}#events,#previewResult{white-space:pre-wrap;max-height:220px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px;border-bottom:1px solid #eee}.bar{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}details{margin:12px 0}summary{cursor:pointer;font-weight:600}.muted{color:#667d89;font-size:12px}.status{padding:8px;background:#edf4f7}#mapList{max-width:min(290px,100%)}#replaySlider{width:100%}@media(max-width:1000px){main{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr;gap:10px}}
 
 .build-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.build-tools .active{outline:3px solid #80cbbb}#floorArea{margin-left:auto;color:#51716b;font-weight:600}#catalog{display:flex;overflow-x:auto;position:sticky;top:0;z-index:5;gap:8px;padding:12px;background:#e9f0ef;border-radius:10px}.item-card{flex:0 0 92px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;background:white;border:1px solid #d1dedb;box-shadow:0 2px 3px #193c3310;cursor:grab;touch-action:none;user-select:none}.item-card:active{cursor:grabbing}.item-card canvas{width:64px;height:56px;border:0;background:transparent;pointer-events:none}.item-card small{font-size:10px;color:#657b75}.item-card.active{border:2px solid #167364;background:#e2f4ee}.drag-card{position:fixed;pointer-events:none;z-index:9999;opacity:.8;transform:translate(-50%,-50%);background:#fff;border:2px solid #167364;border-radius:8px;padding:8px;box-shadow:0 5px 20px #163d3433}#canvas{border-radius:8px;cursor:default}#tool{max-width:145px}
-.camera-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px}.camera-controls[hidden]{display:none}.camera-controls output{min-width:4ch;text-align:center}.camera-controls button[aria-pressed=true]{background:#167364;color:white}
  
 .viewport{position:relative;min-width:0;border:1px solid #cedae0;border-radius:8px;overflow:hidden}
 #canvas{display:block;width:100%;height:clamp(330px,59vh,600px);border:0;border-radius:0}
-.viewport .camera-controls{position:absolute;top:8px;left:8px;z-index:1;margin:0;padding:3px;background:#fffffff0;border-radius:6px;gap:4px;max-width:calc(100% - 116px)}
-.viewport .camera-controls button,.orbit-handle{padding:4px 7px;font-size:12px}
-.orbit-handle{position:absolute;top:8px;right:8px;z-index:1;background:#fffffff0;touch-action:none;user-select:none;cursor:grab}
-.orbit-handle:active{cursor:grabbing}
-.orbit-handle span{font-size:16px}
 .viewport-help{margin:6px 0}
 #catalog{position:static;padding:6px;gap:5px}
 .item-card{flex-basis:76px;padding:4px 2px;gap:2px;font-size:12px}
@@ -23,20 +17,15 @@
 .model-tooltip .model-size{color:#c3e0e2;font-size:12px;margin-bottom:4px}
 .model-tooltip .model-controls{font-size:12px;color:#d3e7e8;margin-top:5px}
 
-.floor-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;background:#edf4f3;padding:5px;border-radius:7px}
-.floor-tabs{position:relative;display:flex;gap:4px;overflow-x:auto;min-width:0;flex:1 1 180px}
-.floor-tabs button,.floor-actions button{white-space:nowrap;font-size:12px;padding:4px 8px}
-.floor-tabs button[aria-pressed=true]{background:#167364;color:#fff;border-color:#167364;font-weight:600}
-.floor-actions{display:flex;gap:4px;flex-wrap:wrap}#deleteFloor:not(:disabled){color:#a03c38}#buildingView[aria-pressed=true]{background:#167364;color:#fff}
 #floorNameForm{flex-basis:100%;font-size:12px}
 #floorNameForm input{max-width:180px}
-.canvas-floor{position:absolute;bottom:8px;left:8px;pointer-events:none;background:#fffffff0;border-radius:5px;padding:4px 7px;font-size:12px;font-weight:600;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.canvas-floor{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;pointer-events:none}
 .wall-status{margin:6px 0;padding:5px 8px;background:#e8f3ef;color:#234b40;border-radius:5px;font-size:12px}.wall-status[data-warning=true]{background:#fff0d9;color:#71471b}
 .wall-door-tools{position:absolute;z-index:3;max-width:min(250px,calc(100% - 16px));padding:9px 10px;border:1px solid #c0d4cc;border-radius:8px;background:#f8fffc;box-shadow:0 3px 12px #17354240}
 .wall-door-tools strong{display:block}
 .wall-door-tools button{margin-left:3px;min-width:32px}
 #wallDoorTools label[hidden]{display:none}#wallRoomNumber{max-width:112px}#wallDoorError{font-size:12px;color:#9d3732;max-height:7em;overflow:auto}
-#liftManager{margin:0}#liftManagerBody{margin-top:10px}#liftManagerBody label{display:flex;justify-content:space-between}#liftManagerBody input[type=checkbox]{margin-left:auto}#liftManagerBody fieldset{border:1px solid #d2dee0;border-radius:6px;margin:8px 0}#liftManagerBody table button{font-size:12px;padding:4px;margin:2px}#liftManagerBody small,.lift-warning{color:#92541c}#liftManagerBody td{vertical-align:top}
+#elevator-dialog{max-width:min(540px,90vw);max-height:85vh;overflow:auto;border:1px solid #cadad4;border-radius:12px;color:#22493f} #elevator-dialog label{display:block;margin:.35rem 0} #elevator-stops label{display:inline-flex;gap:.3rem;margin-right:1rem} #elevator-error{color:#a13720}
 
 #inspector .inspector-info{display:flex;justify-content:space-between;gap:12px;padding:5px 0}
 #inspector form label>input:not([type=checkbox]),#inspector form select{max-width:65%}
@@ -86,26 +75,32 @@
 <link rel="stylesheet" href="/workbench.css">
 <body class="workbench">
 <a class="skip-link" href="#workspaceMain">跳到工作区</a>
-<header><h1>病区巡查工作台</h1><div class="header-actions"><button id="openGuide" type="button">使用引导</button><a href="/monitor">简易监控 ↗</a></div></header>
+<header class="app-header">
+  <div class="app-identity"><span class="app-mark" aria-hidden="true">巡</span><h1>病区巡查工作台</h1></div>
+  <nav class="workspace-nav" aria-label="主导航">
+    <button type="button" data-section="overview" aria-current="page">主工作台</button>
+    <button type="button" data-section="operations">巡检</button>
+    <button type="button" data-section="configuration">配置</button>
+    <button type="button" data-section="records">记录</button>
+  </nav>
+  <div class="header-actions"><span class="service-state"><span class="connection-dot" id="workspaceConnectionDot"></span><span id="workspaceConnection">正在连接服务</span></span><button id="mqttButton" type="button" aria-haspopup="dialog" hidden>MQTT</button><button id="openGuide" type="button">帮助</button></div>
+</header>
 <div class="app-shell">
-<nav class="workspace-nav" aria-label="工作台导航">
-<p class="nav-caption">工作流程</p>
-<button type="button" data-view="map" aria-controls="workspaceMain" aria-current="page"><span class="nav-number">01</span><span>地图建模<small>楼层 · 物件 · 电梯</small></span></button>
-<button type="button" data-view="fleet" aria-controls="workspaceMain"><span class="nav-number">02</span><span>车队配置<small>车型 · 车辆 · 停车点</small></span></button>
-<button type="button" data-view="tasks" aria-controls="workspaceMain"><span class="nav-number">03</span><span>任务调度<small>选床 · 发布 · 排队</small></span></button>
-<button type="button" data-view="monitor" aria-controls="workspaceMain"><span class="nav-number">04</span><span>运行监控<small>路线 · 驻留 · 状态</small></span></button>
-<div class="nav-divider"></div>
-<button type="button" data-view="archive" aria-controls="workspaceMain"><span class="nav-number" aria-hidden="true">▤</span><span>归档管理<small>地图版本 · 巡查任务</small></span></button>
-<button type="button" data-view="replay" aria-controls="workspaceMain"><span class="nav-number">↶</span><span>历史回放<small>运行记录 · 事件导出</small></span></button>
-<div class="nav-footer"><span class="connection-dot" id="workspaceConnectionDot"></span><span id="workspaceConnection">正在连接服务</span><p>按阶段处理，随时切换。<br>切换分区会保留当前草稿。</p></div>
-</nav>
 <div class="workspace-content">
-<div id="welcomeBanner" class="welcome-banner" hidden><div><strong>从建图到巡查，按左侧顺序完成即可</strong><span>已有地图和车队时，可以直接进入任务调度。</span></div><button type="button" id="welcomeGuide">查看操作引导</button><button type="button" id="dismissWelcome" aria-label="关闭欢迎提示">×</button></div>
-<div class="workspace-heading"><div><p class="eyebrow" id="workspaceEyebrow">步骤 01 / 04</p><h2 id="workspaceTitle" tabindex="-1">地图建模</h2><p id="workspaceDescription">编辑病区布局，设置楼层及电梯通行关系。</p></div><button type="button" id="workspaceNext" class="primary">下一步：配置车队 →</button></div>
-<div class="workflow-progress" id="workflowProgress" aria-label="巡查准备状态"></div>
+<nav class="workspace-subnav" aria-label="分区导航" hidden>
+  <div data-workspace="tasks monitor"><button type="button" data-view="tasks">巡检任务</button><button type="button" data-view="monitor">实时执行</button></div>
+  <div data-workspace="map fleet"><button type="button" data-view="map">病区地图</button><button type="button" data-view="fleet">机器人车队</button></div>
+  <div data-workspace="replay archive"><button type="button" data-view="replay">历史回放</button><button type="button" data-view="archive">归档管理</button></div>
+</nav>
+<div class="workspace-heading"><h2 id="workspaceTitle" tabindex="-1">主工作台</h2></div>
 <div id="notice" role="status">正在加载地图和车队…</div>
-<main id="workspaceMain"><div id="canvasColumn" data-workspace="map fleet tasks monitor replay">
-<section id="mapCanvasPanel"><div class="bar" id="mapDocumentBar">
+<section id="modelingHeader" data-workspace="map" class="modeling-header" aria-label="病区建模标题">
+<h2 id="modelingTitle" tabindex="-1">病区地图</h2>
+<div id="modelingDocumentControls"></div>
+</section>
+<main id="workspaceMain">
+<div id="canvasColumn" data-workspace="overview map fleet tasks monitor replay">
+<section id="mapCanvasPanel"><div class="bar" id="mapDocumentBar" data-workspace="map fleet tasks monitor replay">
   <div class="map-document-group" id="templateMapControls"><label for="mapTemplateList">地图模板</label><select id="mapTemplateList" disabled></select><button id="useMapTemplate" type="button" disabled>从此模板建图</button></div>
   <div class="map-document-group"><label for="mapList">已保存地图</label><select id="mapList" disabled></select><button id="openMapManager" type="button" aria-haspopup="dialog" aria-controls="mapBatchManager" disabled>批量管理地图</button><button id="saveMap" class="primary">保存新版本</button></div>
   <button type="button" id="renameMap" disabled aria-controls="mapNameForm" aria-expanded="false">改名</button><button id="blank">空白地图</button><button id="exportMap">导出地图</button><label>导入 <input id="importMap" type="file" accept="application/json" style="width:170px"></label>
@@ -137,13 +132,12 @@
 <button id="confirmMapName" type="submit">保存名称</button><button id="cancelMapName" type="button">取消</button>
 </form>
 <div class="bar"><select id="floor" hidden></select><label>宽 m <input id="floorWidth" type="number" min="1" max="100"></label><label>高 m <input id="floorHeight" type="number" min="1" max="100"></label><button id="resizeFloor">修改尺寸</button></div>
-<div class="bar"><select id="tool" aria-label="更多建图类型"><option value="select">选择 / 拖动</option><option value="wall">墙</option><option value="door">门</option><option value="bed">床</option><option value="furniture">家具</option><option value="parking">停车点</option><option value="service">服务点</option><option value="elevator">电梯入口</option><option value="waiting">候梯点</option><option value="exit">出梯区域</option><option value="forbidden">禁行区</option><option value="one_way">单向区域</option></select><label>吸附 m <input id="snap" type="number" value="0.1" min="0.01" step="0.05"></label><button id="rotate">旋转 15°</button><button id="deleteObject" title="删除选中物品（Delete）" aria-keyshortcuts="Delete">删除</button><button id="undo" title="撤销上一步（Ctrl+Z）" aria-keyshortcuts="Control+Z">撤销</button></div>
-<div class="build-tools"><button id="drawFloor" class="primary">▱ 拖框创建楼层范围</button><button type="button" id="drawRoom">▱ 框建病房</button><button id="drawWall">╱ 拖线画隔墙</button><button id="selectObject">↖ 移动与调整</button><button type="button" id="boxSelect">框选物件</button><button type="button" id="copyObjects" disabled>复制所选</button><span id="floorArea"></span></div>
+<div class="bar"><select id="tool" aria-label="更多建图类型"><option value="select">选择 / 拖动</option><option value="wall">墙</option><option value="door">门</option><option value="bed">床</option><option value="furniture">家具</option><option value="parking">停车点</option><option value="service">服务点</option><option value="forbidden">禁行区</option><option value="one_way">单向区域</option></select><label>吸附 m <input id="snap" type="number" value="0.1" min="0.01" step="0.05"></label><button id="rotate">旋转 15°</button><button id="deleteObject" title="删除选中物品（Delete）" aria-keyshortcuts="Delete">删除</button><button id="undo" title="撤销上一步（Ctrl+Z）" aria-keyshortcuts="Control+Z">撤销</button></div>
+<div class="build-tools"><button id="drawFloor">楼层范围</button><button type="button" id="drawRoom">画病房</button><button id="drawWall">画隔墙</button><button id="selectObject">选择</button><button type="button" id="boxSelect">框选</button><button type="button" id="copyObjects" disabled>复制所选</button><button type="button" id="measureMap" aria-pressed="false">测距</button><button type="button" id="openChargerSettings" aria-haspopup="dialog" aria-controls="chargerSettings">充电桩设置</button><span id="floorArea"></span></div>
 <div id="catalog" aria-label="病区物品栏"></div>
 <p class="muted">将物品卡片拖到画布。门拖到墙上会自动开口；病床自带床旁服务点。选中物品可拖动，拖右下角调整大小，拖上方圆点旋转。</p>
-<div class="floor-toolbar">
-<div id="floorTabs" class="floor-tabs" role="group" aria-label="选择楼层"></div>
-<div class="floor-actions"><button id="buildingView" type="button" aria-pressed="false" aria-controls="canvas">查看整栋楼</button><button id="addFloor" type="button">新增楼层</button><button id="copyFloor" type="button">复制楼层</button><button id="renameFloor" type="button" aria-expanded="false" aria-controls="floorNameForm">改名</button><button id="deleteFloor" type="button" disabled>删除楼层</button></div>
+<div id="floorTools">
+<button id="addFloor" type="button">新增楼层</button><button id="copyFloor" type="button">复制楼层</button><button id="renameFloor" type="button" aria-expanded="false" aria-controls="floorNameForm">改名</button><button id="deleteFloor" type="button" disabled>删除楼层</button>
 <form id="floorNameForm" hidden>
 <label for="floorName">楼层名称</label>
 <input id="floorName" maxlength="40" required>
@@ -151,40 +145,106 @@
 </form>
 </div>
 <div class="viewport">
-<div id="cameraControls" class="camera-controls" role="group" aria-label="画布操作">
-<button type="button" id="cameraOut" aria-label="缩小">−</button>
-<output id="cameraZoom">100%</output>
-<button type="button" id="cameraIn" aria-label="放大">＋</button>
-<button type="button" id="cameraLeft" aria-label="向左旋转">↶</button>
-<button type="button" id="cameraRight" aria-label="向右旋转">↷</button>
-<button type="button" id="cameraTop">正俯视</button>
-<button type="button" id="panCamera" aria-pressed="false">移动画布</button>
-<button type="button" id="buildingSpin" hidden>暂停旋转</button>
-<button type="button" id="cameraFit">重置视角</button>
+<div class="first-ward"><h2>创建第一张病区地图</h2>
+<p>从空白病区开始，或在地图编辑器中选择模板。保存后即可在这里查看三维病区。</p>
+<a href="#map">进入地图编辑器 →</a></div>
+<div class="overview-map-picker" data-workspace="overview">
+  <label for="overviewMapList">病区地图</label>
+  <select id="overviewMapList" disabled><option value="">正在加载</option></select>
 </div>
-<button type="button" id="orbitCamera" class="orbit-handle" title="按住左键拖动，调整视角" aria-label="拖动环绕视角">
-<span aria-hidden="true">⟳</span> 拖动旋转
-</button>
-<canvas id="canvas" width="900" height="520"></canvas>
+<div class="map-view-tools">
+<div class="map-floor-controls" role="group" aria-label="楼层视图">
+<button id="buildingView" type="button" aria-pressed="false" aria-controls="canvas">整栋</button>
+<div id="floorTabs" class="floor-tabs"></div>
+<button id="buildingSpread" type="button" aria-pressed="false" disabled>分层展开</button>
+</div>
+<div id="cameraControls" class="camera-controls" role="group" aria-label="画布操作">
+<button id="ward3dWalk" type="button">人眼漫游</button>
+<button id="mapProjection" type="button">平面图</button>
+<button id="cameraTurn" type="button" aria-label="旋转 15 度">旋转</button>
+<button id="cameraIn" type="button" aria-label="放大">＋</button>
+<button id="cameraOut" type="button" aria-label="缩小">−</button>
+<button id="cameraFit" type="button">复位</button>
+<div id="scanControls" class="scan-controls" hidden>
+<button id="toggleScan" type="button" aria-pressed="true">测距射线</button>
+<select id="scanRobot" aria-label="射线来源"></select>
+</div>
+<button id="panCamera" type="button" aria-pressed="false">移动画布</button>
+</div>
+</div>
+<p id="scanLegend" class="scan-legend" hidden>
+  <span>蓝线 · 未命中</span><span>橙点 · 墙体或家具回波</span><span>红点 · 车辆、行人或临时障碍</span>
+  <span id="scanSummary"></span>
+</p>
+<canvas id="canvas" aria-label="病区地图" width="900" height="520"></canvas>
+<section id="ward3d" class="model-walk" aria-label="人眼漫游" hidden>
+  <canvas id="ward3dCanvas" width="900" height="520" tabindex="0" aria-label="病区第一人称画面"></canvas>
+  <div class="model-walk-controls">
+    <label>楼层 <select id="walkFloor"></select></label>
+    <button type="button" id="ward3dRestart">回到起点</button>
+    <button type="button" id="ward3dClose" class="primary">退出漫游</button>
+  </div>
+  <p id="ward3dStatus" role="status"></p>
+</section>
 <div class="canvas-floor" id="canvasFloor" role="status"></div>
 <div id="wallDoorTools" class="wall-door-tools" role="dialog" aria-labelledby="wallDoorLocation" hidden>
 <strong id="wallDoorLocation">是否开辟门洞？</strong>
-<label id="wallFixtureKindField">创建类型 <select id="wallFixtureKind"><option value="door">门洞</option><option value="elevator">电梯入口</option></select></label>
 <label id="wallFixtureWidthField"><span id="wallFixtureWidthLabel">门宽（米）</span> <input id="wallDoorWidth" type="number" min="0.4" max="5" step="0.05" value="1.8"></label>
 <label id="wallRoomNumberField">病房编号 <input id="wallRoomNumber" maxlength="24" placeholder="可留空"></label>
-<label id="wallLiftField" hidden>所属电梯 <select id="wallLift"></select></label>
-<div id="wallLiftDetails" hidden></div>
 <button type="button" id="addWallDoor" class="primary">是</button>
 <button type="button" id="cancelWallDoor">否</button>
 <div id="wallDoorError" role="status"></div>
 </div>
 </div>
-<p id="wallStatus" class="wall-status" role="status"></p><p id="viewportHelp" class="muted viewport-help">左键编辑物件。点「移动画布」后可拖动平移。</p>
+<p id="wallStatus" class="wall-status" role="status"></p><p id="viewportHelp" class="muted viewport-help">拖动立体地图可旋转。</p>
 <div><label>底图 <input id="background" type="file" accept="image/*" style="width:190px"></label><label>标定距离 m <input id="calibrationDistance" type="number" value="5" min="0.01"></label><button id="calibrate">依次点底图上两点标定</button><button id="clearBackground">清除底图</button></div>
 </section>
 <section id="runtimePanel"><h2>巡查状态</h2><div class="bar" id="runtimeActions"><button id="preview">车型通行预览</button><button id="start" class="primary">准备巡查</button><button id="pause">暂停</button><button id="resume">继续</button><button id="endRun" type="button" disabled>结束</button><label>倍速 <select id="speed"><option>1</option><option>2</option><option>4</option><option>8</option></select></label></div><div id="runtime" class="status"></div><p id="fleetBattery" class="muted"></p><p id="floorCoverage" class="muted"></p><pre id="previewResult"></pre><details id="eventDetails"><summary>事件记录与导出</summary><pre id="events"></pre><a href="/api/csv/events" download="events.csv">下载当前运行事件 CSV</a></details></section>
-<section id="replayPanel"><h2>选择历史运行</h2><p class="muted">加载后可切换楼层、拖动时间轴查看当时的车辆和任务。离开回放分区会返回实时地图。</p><label for="runs">运行记录</label><select id="runs"></select><label class="muted"><input id="replayIncludeEmpty" type="checkbox"> 包含未开始的记录</label><p id="replayRecordsStatus" class="muted" role="status"></p><button id="refreshRuns">刷新记录</button><button id="loadReplay">加载回放</button><button id="exitReplay">返回实时</button><label class="replay-time-label" for="replaySlider">回放时间轴</label><input id="replaySlider" type="range" min="0" max="0" value="0"><div id="replayInfo" role="status"></div></section>
+<section id="replayPanel"><h2>选择历史运行</h2><p class="muted">加载后可切换楼层、拖动时间轴查看当时的车辆和任务。离开回放分区会返回实时地图。</p><label for="runs">运行记录</label><select id="runs"></select><label class="muted"><input id="replayIncludeEmpty" type="checkbox"> 包含未开始的记录</label><p id="replayRecordsStatus" class="muted" role="status"></p><button id="refreshRuns">刷新记录</button><button id="loadReplay">加载回放</button><button id="exitReplay">返回实时</button><label class="replay-time-label" for="replaySlider">回放时间轴</label><input id="replaySlider" type="range" min="0" max="0" value="0"><div class="bar" id="frameControls" hidden><button id="prevFrame">上一帧</button><button id="playFrames">播放</button><button id="nextFrame">下一帧</button><button id="lastFrame">末帧</button></div><div id="replayInfo" role="status"></div></section>
 <div id="dispatchPolicyPanel">
+<div id="learningPanel" hidden>
+<p class="muted">实验功能 · 仅对本次运行生效。关闭后使用常规调度和避障。</p>
+<label>决策模式 <select id="deepMode">
+<option value="">常规 / 轻量学习</option>
+<option value="dispatch">Maskable PPO · 派车</option>
+<option value="local">PPO · 雷达避障</option>
+<option value="team">MAPPO · 车队协同</option>
+<option value="dispatch,local,team">联合策略 · 三项开启</option>
+</select></label>
+<div id="lightSwitches">
+<label><input type="checkbox" id="learnDispatch"> 学习派车</label>
+<p id="dispatchDecisions" class="muted"></p>
+<label><input type="checkbox" id="learnAvoidance"> 学习避障</label>
+<p id="avoidanceDecisions" class="muted"></p>
+</div>
+<p class="muted" id="deepDecisions"></p>
+<button type="button" id="applyLearning">应用策略</button>
+<p id="learningFeedback" role="status" class="muted"></p>
+<details id="trainingResults">
+<summary>训练曲线与算法对比</summary>
+<p id="trainingSummary" class="muted"></p>
+<canvas id="rewardChart" width="600" height="210" aria-label="每批平均回报变化"></canvas>
+<label id="stressSelector">对比场景
+<select id="stressSuite">
+<option value="">全部场景</option>
+<option value="mixed">四车混行 · 隔墙和行人</option>
+<option value="maze">错位隔墙与狭窄通道</option>
+<option value="rush">五车争梯 · 四楼集中巡查</option>
+<option value="crossing">多楼层行人横穿</option>
+</select></label>
+<table><thead><tr><th>算法</th><th>完成</th><th>秒 / 轮</th><th>等待秒 / 轮</th><th>受阻</th></tr></thead><tbody id="policyRows"></tbody></table>
+<p class="muted">同一批仿真种子，计时截止最后一项完成或 80 秒上限。受阻为事件总次数。</p>
+<label id="demoSelector">三维回放对照
+<select id="demoPolicy">
+<option value="combined">新联合策略</option>
+<option value="rules">纯规则 · 含分流</option>
+<option value="previous">原联合策略</option>
+<option value="baseline">常规调度</option>
+</select></label>
+<p class="muted" id="demoNote"></p>
+<button type="button" id="demoReplay">播放三维演示</button>
+</details>
+</div>
 <p id="dispatchPolicyUnavailable" class="muted">请先在「车队配置」中点击「准备当前地图」。准备完成后即可调整调度偏好。</p>
 <div id="dispatchPolicyForm" hidden>
 <p class="muted">时间均为仿真秒，仅应用于当前运行。等梯预算用于保守规划，不代表实际等待时间上限。</p>
@@ -223,6 +283,16 @@
 <label>车辆 <select id="perceptionRobot"></select></label></div>
 <p id="perceptionStatus" class="status"></p>
 <div id="obstacleControls">
+<div id="liveVisitors" hidden>
+  <div class="bar">
+    <button id="randomCart" type="button">＋ 随机障碍</button>
+    <button id="randomPerson" type="button">＋ 随机行人</button>
+    <select id="visitorList" aria-label="场景中的行人和障碍物"></select>
+    <button id="removeVisitor" type="button">移除所选</button>
+  </div>
+  <small id="visitorHint" class="muted"></small>
+  <span id="visitorResult" role="status"></span>
+</div>
 <div class="bar"><label>编号 <input id="sceneObstacleId" class="short" value="cart-1" maxlength="32"></label>
 <label>类型 <select id="sceneObstacleKind"><option value="cart">推车</option><option value="person">行人</option><option value="closure">管理封路</option></select></label>
 <button id="pickObstaclePosition" aria-pressed="false" type="button">从画布取位置</button></div>
@@ -233,18 +303,52 @@
 <p id="sceneObstacleResult" role="status"></p>
 </div>
 </section>
-</div><aside id="workspaceAside" aria-label="当前分区工具" data-workspace="map fleet tasks monitor replay">
-<section id="mapToolsPanel"><h2>建图工具</h2><p class="muted">先设置楼层范围，再添加病房、床位与停车点。</p><div id="structureTools"></div><details id="catalogDetails" open><summary>病区物件</summary><div id="catalogSlot"></div></details><details id="mapAdvanced"><summary>尺寸与精细调整</summary><div id="mapAdvancedSlot"></div></details></section>
-<section id="liftPanel"><details id="liftManager"><summary>电梯统一管理</summary><div id="liftManagerBody"></div></details></section>
-<section id="inspectorPanel"><h2>对象属性</h2><div id="inspector">选择画布对象</div></section>
-<section id="modelsPanel"><h2>车型参数</h2><p class="muted">定义车身尺寸、通行能力和测距设置。</p>
+</div>
+<section class="overview-links" data-workspace="overview" aria-labelledby="overviewLinksTitle">
+  <h2 id="overviewLinksTitle">常用功能</h2>
+  <nav aria-label="常用功能">
+    <a href="#map">病区地图<span aria-hidden="true">→</span></a>
+    <a id="overviewBeds" href="/beds" target="_blank" rel="noopener">床位管理<span aria-hidden="true">→</span></a>
+    <a href="#fleet">机器人车队<span aria-hidden="true">→</span></a>
+    <a href="#tasks">巡检任务<span aria-hidden="true">→</span></a>
+    <a href="#monitor">实时执行<span aria-hidden="true">→</span></a>
+  </nav>
+</section>
+<aside id="workspaceAside" aria-label="当前分区工具" data-workspace="map fleet tasks monitor replay">
+<section id="mapModelingPanel" data-workspace="map" aria-label="建模面板">
+  <div class="modeling-tabs" role="tablist" aria-label="建模功能">
+    <button id="modelingObjectsTab" type="button" role="tab" aria-controls="modelingObjects" aria-selected="true">物件</button>
+    <button id="modelingFloorsTab" type="button" role="tab" aria-controls="modelingFloors" aria-selected="false" tabindex="-1">楼层</button>
+    <button id="modelingLiftsTab" type="button" role="tab" aria-controls="modelingLifts" aria-selected="false" tabindex="-1">电梯</button>
+  </div>
+  <div id="modelingObjects" role="tabpanel" aria-labelledby="modelingObjectsTab">
+    <div id="inspectorPanel"><h2>所选物件</h2><div id="inspector">选择画布对象</div></div>
+    <details id="catalogDetails" open><summary>病区物件</summary><div id="catalogSlot"></div></details>
+  </div>
+  <div id="modelingFloors" role="tabpanel" aria-labelledby="modelingFloorsTab" hidden>
+    <div id="mapAdvancedSlot"></div>
+  </div>
+  <div id="modelingLifts" role="tabpanel" aria-labelledby="modelingLiftsTab" hidden>
+    <div id="liftPanel"><details class="editor-elevators" open>
+          <summary>电梯与井道</summary>
+          <div class="plan-row">
+            <button type="button" id="place-elevator" class="secondary" aria-pressed="false">在图上放置电梯</button>
+            <button type="button" id="elevator-numeric" class="secondary">按数值放置</button>
+            <label>已建电梯 <select id="elevator-list"></select></label>
+            <button type="button" id="edit-elevator" class="secondary" disabled>编辑电梯</button>
+          </div>
+          <p id="elevator-help" class="editor-help"></p>
+        </details></div>
+  </div>
+</section>
+<section id="modelsPanel"><h2>车型参数</h2><p class="muted">设置车身外观、尺寸和测距。</p>
 <div class="bar"><button id="newModel" type="button" aria-expanded="false" aria-controls="modelEditor">新增车型</button><button id="modelQueueButton" type="button" aria-expanded="false" aria-controls="modelQueue">车型队列（0 种）</button></div>
 <div id="modelQueue" hidden></div>
 <select id="model" hidden aria-label="当前车型"></select>
 <div id="modelEditor" hidden><div id="modelForm"></div><button id="saveModel" type="button">保存车型</button> <button id="cancelModel" type="button" hidden>取消新增</button> <button id="deleteModel" type="button" hidden>删除车型</button></div>
 <p id="modelFeedback" role="status"></p>
 </section>
-<section id="fleetPanel"><h2>车辆与停车点</h2><p class="muted">为每台车选择车型、所属楼层和独立停车点。</p>
+<section id="fleetPanel"><h2>车辆与停车点</h2><div id="fleetModelPreviews" class="fleet-model-previews"></div><p class="muted">为每台车选择车型、所属楼层和独立停车点。</p>
 <div class="bar"><button id="newInstance" type="button" aria-haspopup="dialog" aria-controls="instanceEditor">新增车辆实例</button><button id="fleetQueueButton" type="button" aria-expanded="false" aria-controls="fleetQueue">车辆队列（0 台）</button></div>
 <div id="fleetQueue" hidden>
 <div id="fleetQueueList"></div>
@@ -262,9 +366,14 @@
 </div>
 </dialog>
 </section>
+<section id="incidentPanel" data-workspace="tasks monitor">
+  <div class="bar"><h2 id="incidentTitle">异常处理</h2><button id="reportIssue">上报异常</button><button id="reloadIssues">刷新</button></div>
+  <p class="muted" id="issueFeedback" role="status"></p><div id="openIssues"></div>
+</section>
 <section id="tasksPanel">
-<h2>巡查任务</h2><p class="muted">先选床位并保存，再到任务队列勾选发布。下发后自动分配车辆和路线。</p>
+<h2>巡查任务</h2><p class="muted">先登记床位，再创建任务。确认入住后，巡查会生成模拟体征。启动巡查后，队列自动下发并分配车辆和路线。</p>
 <div class="bar">
+<button type="button" id="manageBeds">床位管理</button>
 <button id="newTask" type="button" aria-expanded="false" aria-controls="taskEditor">创建任务</button>
 <button id="savedTaskQueueButton" type="button" aria-expanded="false" aria-controls="savedTaskQueue">任务队列（0 项）</button>
 </div>
@@ -295,12 +404,13 @@
 <datalist id="taskBedOptions"></datalist>
 </form>
 <ul id="taskBeds" class="task-list" aria-label="已选床位"></ul>
+<p class="muted" id="taskEngineHint" hidden></p>
 <label>优先级 <select id="priority"><option value="1">高</option><option value="0" selected>中</option><option value="-1">低</option></select></label><label>截止时间（仿真秒） <input id="deadline" type="number" min="0" step="any" placeholder="可选"></label>
 <label for="taskNotes">备注（选填）</label><textarea id="taskNotes" rows="2"></textarea>
 <details><summary>任务设置与模板</summary>
 <label>内容 <input id="content" value="床旁巡查"></label><label>服务方式 <select id="serviceType"><option value="dwell">停留计时</option><option value="manual">人工确认</option><option value="mqtt">MQTT 采样</option></select></label><label>服务时长 s <input id="duration" type="number" value="1" min="0"></label><label>发布时间 s <input id="release" type="number" value="0" min="0"></label><label>能力要求 <input id="capabilities" placeholder="patrol,vitals"></label><label>指定车辆 <select id="assignedRobot"><option value="">自动分配</option></select></label><label>数量 <input id="count" type="number" min="1" max="1000" value="1"></label><label>发布间隔 s <input id="period" type="number" min="0" value="0"></label>
 <details><summary>任务模板</summary><label>模板 <select id="template"></select></label><button id="useTemplate">应用模板</button><label>名称 <input id="templateName" class="short"></label><button id="saveTemplate">保存模板</button></details>
-<p class="muted">发布间隔按仿真时间计算。每次发布均包含所选床位。</p>
+<p class="muted" id="scheduleHint">发布间隔按仿真时间计算。每次发布均包含所选床位。</p>
 </details>
 <button id="saveTask" type="button" class="primary">保存任务</button>
 </div>
@@ -309,6 +419,7 @@
 <div id="archiveWorkspace" class="workspace-hidden" data-workspace="archive">
   <div class="archive-categories" role="group" aria-label="归档类型">
     <button type="button" data-archive-category="maps" aria-controls="mapManager" aria-pressed="true">已归档地图</button>
+    <button type="button" data-archive-category="issues" aria-controls="closedIssues" aria-pressed="false">异常归档</button>
     <button type="button" data-archive-category="tasks" aria-controls="archivedTasks" aria-pressed="false">巡查任务</button>
   </div>
 <section id="mapManager" class="map-manager" aria-labelledby="mapManagerTitle">
@@ -332,6 +443,10 @@
   </div>
   <p data-map-feedback role="status"></p>
 </section>
+<section id="closedIssues" hidden><h2>异常归档</h2>
+  <label>搜索 <input id="issueSearch" type="search" placeholder="床位、经办人、处理记录"></label>
+  <div id="issueArchive"></div>
+</section>
 <section id="archivedTasks" aria-labelledby="archivedTasksTitle" hidden>
   <h2 id="archivedTasksTitle">已归档巡查任务</h2>
   <label>搜索 <input id="archivedTaskSearch" type="search" placeholder="任务编号、地图编号或床位"></label>
@@ -341,5 +456,102 @@
   <p id="archivedTaskStatus" class="muted" role="status"></p>
 </section>
 </div></main></div></div>
+<dialog id="issueDialog" aria-labelledby="issueAction">
+  <form id="issueForm"><h2 id="issueAction"></h2>
+    <p id="issueContext"></p>
+    <label id="issueBedLabel">床位<select id="issueBed"></select></label>
+    <label>经办人<input id="issueActor" maxlength="40" required></label>
+    <label id="issueNoteLabel"><span id="issuePrompt">异常描述</span><textarea id="issueNote" rows="3" maxlength="500"></textarea></label>
+    <p id="issueError" role="alert"></p>
+    <div class="bar"><button id="issueCancel" type="button">取消</button><button class="primary" id="issueSubmit">确认提交</button></div>
+  </form>
+</dialog>
 <dialog id="workbenchGuide" aria-labelledby="guideTitle"><div class="guide-header"><div><p class="eyebrow">开始使用</p><h2 id="guideTitle">完成一次病区巡查</h2></div><button type="button" id="closeGuide" aria-label="关闭操作引导">×</button></div><p class="guide-intro">配置与执行分开进行。已有配置时，可从任一步继续；这里只引导操作，不会自动下发任务。</p><ol id="guideSteps"></ol><div class="guide-tip">地图修改后要保存新版本，再准备巡查。任务保存和发布是两个步骤。</div><button type="button" id="guideContinue" class="primary">前往当前建议步骤</button></dialog>
-<script src="/vitals.js"></script><script src="/elevators.js"></script><script src="/editor.js"></script><script src="/furnishing.js"></script><script src="/workbench.js"></script></body></html>
+
+<section id="wardDispatchCamera" class="ward-dispatch-camera" data-workspace="monitor" data-empty-message="当前运行没有可用机器人。" hidden>
+<div class="dispatch-camera-heading"><h2>机器人视角</h2><select aria-label="视角机器人"><option value="">请选择机器人</option></select></div>
+<p class="dispatch-camera-message" role="status"></p>
+<canvas aria-label="机器人实时第一人称画面" width="360" height="220" hidden></canvas>
+<div class="dispatch-camera-controls" hidden><label>左右旋转 <input name="yaw" type="range" min="-70" max="70" value="0"></label><label>上下俯仰 <input name="pitch" type="range" min="-32" max="32" value="0"></label><button type="button">回正</button></div>
+<p class="dispatch-camera-status"></p>
+</section>
+<dialog id="elevator-dialog" class="plan-dialog" aria-labelledby="elevator-title">
+  <form id="elevator-form">
+    <h2 id="elevator-title">电梯井道</h2>
+    <div class="fields">
+      <label>最大载重（kg） <input type="number" name="max_load_kg" min="1" max="10000" step=".001" required></label>
+      <label>最多搭载机器人 <input type="number" name="max_robots" min="1" max="12" step="1" required></label>
+    </div>
+    <label>电梯编号 <input name="code" maxlength="24" required></label>
+    <fieldset class="elevator-stops">
+      <legend>停靠楼层</legend>
+      <div id="elevator-stops" class="plan-row"></div>
+    </fieldset>
+    <p id="elevator-shaft-height" class="editor-help"></p>
+    <details id="elevator-dimensions">
+      <summary>精确尺寸和位置</summary>
+    <div class="fields rack-dimensions">
+      <label>中心 X（m） <input name="x" type="number" min="0" step="any" required></label>
+      <label>中心 Y（m） <input name="y" type="number" min="0" step="any" required></label>
+      <label>井道长（m） <input name="length" type="number" min="1.2" max="12" step="any" required></label>
+      <label>井道宽（m） <input name="width" type="number" min="1.2" max="12" step="any" required></label>
+      <label>门净宽（m） <input name="door_width" type="number" min=".8" max="5" step="any" required></label>
+      <label>门净高（m） <input name="door_height" type="number" min=".3" max="30" step="any" required></label>
+      <label>门前等候深度（m） <input name="approach_depth" type="number" min=".5" max="12" step="any" required></label>
+      <label>开门方向
+        <select name="door_side"><option value="north">图上方向（−Y）</option><option value="east">图右方向（＋X）</option><option value="south">图下方向（＋Y）</option><option value="west">图左方向（−X）</option></select>
+      </label>
+    </div>
+    </details>
+    <p id="elevator-error" class="form-error" role="alert" hidden></p>
+    <div class="plan-row">
+      <button type="button" id="delete-elevator" class="secondary danger-button" hidden>删除电梯</button>
+      <button type="button" class="secondary" id="cancel-elevator">取消</button>
+      <button type="submit">确认电梯</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="mqttDialog" aria-labelledby="mqttTitle">
+  <div class="bar"><h2 id="mqttTitle">MQTT 通信</h2><button type="button" id="mqttClose">关闭</button></div>
+  <p class="muted" id="mqttEndpoint"></p>
+  <div id="mqttClients"></div>
+  <h3>机器人心跳</h3><div id="mqttDevices"></div>
+  <h3>最近消息</h3><p class="muted" id="mqttCount"></p>
+  <div id="mqttLog"></div>
+</dialog>
+<dialog id="chargerSettings" aria-labelledby="chargerSettingsTitle">
+  <h2 id="chargerSettingsTitle">充电桩设置</h2>
+  <p class="muted">普通停车点默认支持充电，可分配给车辆。返停阈值在车队配置中逐车设置，默认 ≤ 50% 时充至 100%。共享桩不分配固定车辆，优先本层预约，通常充至 80%。</p>
+  <form id="chargerSettingsForm">
+    <label>本层停车点 <select id="chargerParkingPoint" required></select></label>
+    <div id="chargerSettingsFields"></div>
+    <p id="chargerSettingsStatus" role="status"></p>
+    <div class="bar"><button type="submit" id="applyChargerSettings" class="primary">应用到地图</button>
+    <button type="button" id="closeChargerSettings">关闭</button></div>
+  </form>
+</dialog>
+<script src="/vitals.js"></script><script src="/elevators.js"></script><script src="/editor.js"></script><script src="/zhongyi-floorplan.js"></script><script src="/ward-map-scene.js"></script><script src="/furnishing.js"></script><script src="/ward-shaft-editor.js"></script><script src="/incidents.js"></script><script src="/workbench.js"></script><script src="/ward3d-renderer.js"></script><script src="/ward3d.js"></script><script src="/zhongyi-dispatch-camera.js"></script><dialog id="astarDemo" aria-labelledby="astarTitle">
+  <div class="astar-header">
+    <h2 id="astarTitle">A* 寻路演示</h2>
+    <form method="dialog"><button id="closeAstarDemo">关闭</button></form>
+  </div>
+  <div class="astar-toolbar">
+    <label>机器人起点 <select id="astarRobot" disabled></select></label>
+    <label>床旁服务点 <select id="astarGoal" disabled></select></label>
+    <button id="astarStep" type="button" class="primary" disabled>单步</button>
+    <button id="astarPlay" type="button" disabled>播放</button>
+    <button id="astarReset" type="button" disabled>重置</button>
+  </div>
+  <canvas id="astarCanvas" class="astar-canvas" width="900" height="460" role="img" aria-label="当前楼层 A* 搜索俯视图"></canvas>
+  <div class="astar-summary">
+    <div class="astar-legend">
+      <span style="--swatch:#ffd44d"><i aria-hidden="true"></i>当前检查</span>
+      <span style="--swatch:#a9ddff"><i aria-hidden="true"></i>等待检查</span>
+      <span style="--swatch:#829bb0"><i aria-hidden="true"></i>已检查</span>
+      <span style="--swatch:#16824f"><i aria-hidden="true"></i>最终路径</span>
+    </div>
+    <output id="astarCosts" aria-label="当前节点的路径代价">g 已走 — · h 估计剩余 — · f 总估计 —</output>
+  </div>
+  <p id="astarStatus" role="status">A* 演示脚本未加载。请在本次巡查结束后重启 Web 服务，再刷新页面。</p>
+</dialog>
+<script src="/astar-demo.js"></script></body></html>

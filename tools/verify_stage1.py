@@ -57,25 +57,11 @@ def main():
         sequence=[e['event'] for e in core.events if e['event'] in ('task_arrived','service_started','vitals_received','task_completed')]
         assert sequence==['task_arrived','service_started','vitals_received','task_completed'], sequence
         run=str(core.directory)
-        cli_output = core.directory/'cli-runs'
-        cli_output.mkdir()
-        (cli_output/'beds.json').write_text(json.dumps({'N1-1':occupied,'S3-2':occupied}), encoding='utf-8')
         web_workspace = core.directory/'web'
         link.bus.close()
         link=None
         core.close()
         core=None
-        cli=subprocess.run([sys.executable,'-m','ward_patrol.runtime.cli','--beds','N1-1','S3-2',
-                            '--output',str(cli_output),'--timeout','30'],capture_output=True,text=True,timeout=40)
-        (output/'cli.log').write_text(cli.stdout+cli.stderr,encoding='utf-8')
-        assert cli.returncode==0,cli.stderr
-        cli_run=next(Path(line.strip()) for line in cli.stdout.splitlines() if line.strip().startswith('outputs'))
-        cli_events=[json.loads(line) for line in (cli_run/'events.jsonl').read_text(encoding='utf-8').splitlines()]
-        cli_sequences={}
-        for event in cli_events:
-            if event['event'] in sequence:
-                cli_sequences.setdefault(event['task_id'],[]).append(event['event'])
-        assert len(cli_sequences)==2 and all(events==sequence for events in cli_sequences.values()),cli_sequences
         handle=(output/'web.log').open('w',encoding='utf-8')
         handles.append(handle)
         processes.append(subprocess.Popen([sys.executable,'-u','-m','ward_patrol_web.server','--port','8011',
@@ -83,7 +69,7 @@ def main():
         time.sleep(3)
         def get(path):
             return urllib.request.urlopen('http://127.0.0.1:8011'+path,timeout=5)
-        for path in ('/','/api/layout','/api/state','/api/csv/events'):
+        for path in ('/','/api/maps/current','/api/state','/api/csv/events'):
             with get(path) as response:
                 assert response.status==200
                 response.read()
@@ -119,7 +105,7 @@ def main():
             time.sleep(.2)
         else:raise AssertionError('Web task incomplete')
         assert any(event['event']=='vitals_received' for event in state['events'])
-        (output/'result.json').write_text(json.dumps(dict(passed=True,core_run=run,web_run=state['run_id'],sequence=sequence,steps_per_second=rates,cli_run=str(cli_run),cli_sequences=cli_sequences),indent=2),encoding='utf-8')
+        (output/'result.json').write_text(json.dumps(dict(passed=True,core_run=run,web_run=state['run_id'],sequence=sequence,steps_per_second=rates),indent=2),encoding='utf-8')
         print('PASS',output/'result.json')
     finally:
         if link:link.bus.close()
