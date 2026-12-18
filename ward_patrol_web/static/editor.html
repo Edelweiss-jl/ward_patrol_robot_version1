@@ -267,7 +267,7 @@
 </div>
 <aside id="bedHover" class="model-tooltip bed-hover" aria-label="床位患者摘要" hidden>
   <strong id="bedHoverName"></strong><span id="bedHoverStatus"></span><span id="bedHoverPatient"></span>
-  <span id="bedHoverVitals"></span><a id="bedHoverLink" href="/beds">查看床位详情 ↗</a>
+  <a id="bedHoverLink" href="/beds">查看床位详情 ↗</a>
 </aside>
 <p id="wallStatus" class="wall-status" role="status"></p><p id="viewportHelp" class="muted viewport-help">拖动立体地图可旋转。</p>
 <fieldset class="plan-setup">
@@ -311,7 +311,7 @@
 </div>
 </fieldset>
 </section>
-<section id="runtimePanel"><h2>巡查状态</h2><div class="bar" id="runtimeActions"><button id="preview">车型通行预览</button><button id="start" class="primary">准备巡查</button><button id="pause">暂停</button><button id="resume">继续</button><button id="endRun" type="button" disabled>结束</button><label>倍速 <select id="speed"><option>1</option><option>2</option><option>4</option><option>8</option></select></label></div><div id="runtime" class="status"></div><p id="fleetBattery" class="muted"></p><p id="floorCoverage" class="muted"></p><pre id="previewResult"></pre><details id="eventDetails"><summary>事件记录与导出</summary><pre id="events"></pre><a href="/api/csv/events" download="events.csv">下载当前运行事件 CSV</a></details></section>
+<section id="runtimePanel"><h2>巡查状态</h2><div class="bar" id="runtimeActions"><button id="preview">车型通行预览</button><button id="start" class="primary">准备巡查</button><button id="pause">暂停</button><button id="resume">继续</button><button id="endRun" type="button" disabled>结束</button><label>倍速 <select id="speed"><option>1</option><option>2</option><option>4</option><option>8</option></select></label></div><div id="runtime" class="status"></div><p id="fleetBattery" class="muted"></p><p id="floorCoverage" class="muted"></p><pre id="previewResult"></pre><details id="eventDetails"><summary>实时记录与导出</summary><pre id="events"></pre><a href="/api/csv/events" download="events.csv">下载当前运行事件 CSV</a></details></section>
 <section id="replayPanel"><h2>选择历史运行</h2><p class="muted">加载后可切换楼层、拖动时间轴查看当时的车辆和任务。离开回放分区会返回实时地图。</p><label for="runs">运行记录</label><select id="runs"></select><label class="muted"><input id="replayIncludeEmpty" type="checkbox"> 包含未开始的记录</label><p id="replayRecordsStatus" class="muted" role="status"></p><button id="refreshRuns">刷新记录</button><button id="loadReplay">加载回放</button><button id="exitReplay">返回实时</button><label class="replay-time-label" for="replaySlider">回放时间轴</label><input id="replaySlider" type="range" min="0" max="0" value="0"><div class="bar" id="frameControls" hidden><button id="prevFrame">上一帧</button><button id="playFrames">播放</button><button id="nextFrame">下一帧</button><button id="lastFrame">末帧</button></div><div id="replayInfo" role="status"></div></section>
 <div id="dispatchPolicyPanel">
 <div id="learningPanel" hidden>

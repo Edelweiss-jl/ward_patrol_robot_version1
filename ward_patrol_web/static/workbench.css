@@ -635,3 +635,9 @@ body :where(input[type=checkbox],input[type=radio],input[type=range]) { accent-c
 #mqttLog{max-height:30dvh;overflow:auto;font-family:Consolas,monospace}
 
 @media(max-width:680px) { .run-overview { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+#events .vitals-event { font-weight:650; border-radius:3px; padding:1px 4px; }
+#events .vitals-event-normal { color:#106337; background:#d9f6e4; }
+#events .vitals-event-observe,
+#events .vitals-event-warning { color:#735300; background:#fff1c4; }
+#events .vitals-event-critical { color:#9f1923; background:#ffdee1; }

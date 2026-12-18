@@ -51,7 +51,13 @@ function wardSceneDispatch(map,snapshot,scanRobotId='*') {
     lifts:(snapshot?.elevators||[]).map(lift=>({...lift,stopped_floor:levels.get(lift.floor_id)}))};
 }
 
-function wardSceneFloors(map, robotsOnFloor = ()=>[], dispatchState = null) {
+function inspectionMark(status) {
+  if (!status) return;
+  const palette = vitalsBedPalettes.get(status);
+  if (palette) return {palette,label:vitalsAppearance.get(status).label};
+}
+
+function wardSceneFloors(map, robotsOnFloor = ()=>[], dispatchState = null, confirmedVitals = null) {
   const shafts=(map.elevators||[]).filter(lift=>lift.shaft).map(lift=>({...lift.shaft,
     id:lift.id,code:lift.name,stops:lift.served_floors.map(id=>map.floors.findIndex(level=>level.id===id)+1)
       .filter(Boolean).sort((a,b)=>a-b)}));
@@ -63,6 +69,16 @@ function wardSceneFloors(map, robotsOnFloor = ()=>[], dispatchState = null) {
     const positioned = obj=>({...translate(obj.x,obj.y),id:obj.id,level:number,
       angle:-(obj.rotation||0),length:obj.width,width:obj.height});
     const objects = [];
+    const inspections = new Map();
+    if (confirmedVitals?.size) {
+      for (const service of level.objects) {
+        if (service.kind!=='service' || !service.bed_id) continue;
+        const result = confirmedVitals.get(service.id);
+        if (result && (!inspections.has(service.bed_id) || inspections.get(service.bed_id).seq < result.seq)) {
+          inspections.set(service.bed_id,result);
+        }
+      }
+    }
     const elevators=shafts.filter(lift=>number>=lift.stops[0]&&number<=lift.stops.at(-1));
     for (const obj of level.objects) {
       const base=positioned(obj);
@@ -79,7 +95,8 @@ function wardSceneFloors(map, robotsOnFloor = ()=>[], dispatchState = null) {
         const dock=kind==='parking'&&dispatchState?.chargers?.find(c=>c.id===obj.id);
         objects.push({...base,kind,charger:obj.charger,parkingPower:kind==='parking'&&!obj.charger&&
           (dispatchState?.chargers?!!dock:obj.parking_charge!==false),charging:dock?.phase==='charging',
-          wardKind:obj.kind,height:obj.kind==='parking'?.02:obj.kind==='bed'?.65:.95});
+          wardKind:obj.kind,height:obj.kind==='parking'?.02:obj.kind==='bed'?.65:.95,
+          bedMark:obj.kind==='bed' ? inspectionMark(inspections.get(obj.id)?.status) : undefined});
       } else if (['forbidden','one_way','single_lane','service','waiting','exit'].includes(obj.kind)) {
         objects.push({...base,kind:'area',area_type:obj.kind,height:0});
       } else if (obj.kind==='elevator'&&!modeled.has(obj.lift_id)) {

@@ -84,7 +84,8 @@ function createDispatchCamera(panel, floors, redraw) {
         try {
             renderer ??= createWalkRenderer(screen);
             const blocks = snapshot.blocks.filter(object => object.level === level);
-            const signature = JSON.stringify([snapshot.mapKey, level]);
+            const bedMarks = floor.objects.filter(item=>item.bedMark).map(item=>[item.id,item.bedMark.label]);
+            const signature = JSON.stringify([snapshot.mapKey,level,bedMarks]);
             if (signature !== floorSignature) {
                 renderer.load({...floor, objects:floor.objects.filter(item => item.kind!=="robot")},true);
                 floorSignature = signature;
@@ -108,13 +109,16 @@ function createDispatchCamera(panel, floors, redraw) {
 }
 
 const panel = $('wardDispatchCamera');
-let cachedMap, plans = [];
+let cachedMap, cachedMarks, plans = [];
 function redraw() {
     if (document.body.dataset.workspaceView !== 'monitor') return;
     const current = documentMap && matchesCurrentMapRun() && !replay && workspaceConnected!==false && !state?.error;
-    if (documentMap && cachedMap !== documentMap) {
+    const confirmed = current ? latestConfirmedVitals(state) : null;
+    const marks = JSON.stringify(Array.from(confirmed || [], ([id,result])=>[id,result.status]));
+    if (documentMap && (cachedMap !== documentMap || cachedMarks !== marks)) {
         cachedMap = documentMap;
-        plans = wardSceneFloors(documentMap);
+        cachedMarks = marks;
+        plans = wardSceneFloors(documentMap,undefined,null,confirmed);
     }
     const robots = [], positions = [], blocks = [];
     if (current) {

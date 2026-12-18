@@ -1119,7 +1119,7 @@ canvas.onpointermove=event=>{
     return;
   }
   hoveredCanvasPointer = {clientX:event.clientX,clientY:event.clientY};
-  refreshCanvasTooltip(bedVitalsOnFloor(floor(),visibleBedVitals()));
+  refreshCanvasTooltip();
 };
 
 const bedHover = $('bedHover');
@@ -1145,60 +1145,39 @@ function refreshBedTooltip() {
     {female:'女',male:'男',unknown:'性别未记录'}[patient.sex],
   ].filter(Boolean).join(' · ') : '';
 }
-function showBedTooltip(bed,event,result) {
+function showBedTooltip(bed,event) {
   const level=floor();
   clearTimeout(bedHoverTimer);
   hideModelTooltip();
-  if (hoveredBed?.bedId===bed.id && hoveredBed.floorId===level.id) {
-    refreshBedTooltipVitals(result);
-    return;
-  }
+  if (hoveredBed?.bedId===bed.id && hoveredBed.floorId===level.id) return;
   hoveredBed={floorId:level.id,bedId:bed.id};
   $('bedHoverName').textContent=bedDisplayName(bed,level);
   const query=new URLSearchParams({map_id:documentMap.id,version:documentMap.version,
     bed_key:JSON.stringify([documentMap.id,level.id,bed.id])});
   $('bedHoverLink').href='/beds?'+query;
   refreshBedTooltip();
-  refreshBedTooltipVitals(result);
   bedHover.hidden=false;
   bedHover.style.left=Math.max(8,Math.min(event.clientX+12,window.innerWidth-bedHover.offsetWidth-8))+'px';
   bedHover.style.top=Math.max(8,Math.min(event.clientY+12,window.innerHeight-bedHover.offsetHeight-8))+'px';
-}
-function refreshBedTooltipVitals(result) {
-  const value=result?Object.values(bedInspectionDetails(result)).filter(Boolean).join(' · '):'';
-  if ($('bedHoverVitals').textContent!==value) $('bedHoverVitals').textContent=value;
 }
 bedHover.onpointerenter=()=>clearTimeout(bedHoverTimer);
 bedHover.onpointerleave=leaveBedTooltip;
 bedHover.onfocusin=()=>clearTimeout(bedHoverTimer);
 bedHover.onfocusout=()=>setTimeout(leaveBedTooltip,0);
 document.addEventListener('keydown',event=>{if (event.key==='Escape') hideBedTooltip();});
-function refreshCanvasTooltip(results) {
+function refreshCanvasTooltip() {
   const pointer=hoveredCanvasPointer;
   if (!pointer) return;
   const bed=bedAtPointer(floor(),pointer,raisedView);
-  const inspection=bed && results.get(bed.id);
   if (bed && !replay && !taskPicking && workbenchBed(floor().id,bed.id)) {
-    showBedTooltip(bed,pointer,inspection);
+    showBedTooltip(bed,pointer);
     return;
   }
   if (hoveredBed) hideBedTooltip();
-  if (inspection) {
-    showBedInspection(floor(),bed,inspection,pointer);
-    return;
-  }
   if (!taskPicking && showTaskRouteTooltip(pointer)) return;
   const object=bed || hit(world(pointer));
   if (object) showModelTooltip(object,pointer.clientX,pointer.clientY);
   else modelTooltip.hidden = true;
-}
-function showBedInspection(level, bed, inspection, pointer) {
-  const {status,measurements,reasons}=bedInspectionDetails(inspection);
-  modelTitle.textContent=bedDisplayName(bed,level);
-  modelSize.textContent=status;
-  modelGuide.textContent=measurements;
-  modelControls.textContent=reasons;
-  positionModelTooltip(pointer.clientX,pointer.clientY);
 }
 canvas.addEventListener('pointerleave',()=>{
   leaveBedTooltip();
@@ -1539,11 +1518,17 @@ function overviewFloorAt([x,y]) {
 }
 
 
+function currentWardPlans(dispatchState) {
+  const latest = document.body.dataset.workspaceView==='monitor' && !replay && matchesCurrentMapRun()
+    ? latestConfirmedVitals(state) : null;
+  return wardSceneFloors(documentMap,sceneFleetOnFloor,dispatchState,latest);
+}
+
 function drawBuilding() {
   overviewScene ??= ZhongyiFloorplan.createScene(canvas,true);
   overviewScene.resize();
   const dispatchState=wardSceneDispatch(documentMap,replay || viewingCurrentRun()?state:null,selectedScanRobot());
-  const plans = wardSceneFloors(documentMap, sceneFleetOnFloor, dispatchState);
+  const plans = currentWardPlans(dispatchState);
   const view={is3D:true,yaw:buildingCamera.azimuth*Math.PI/180,zoom:buildingCamera.zoom,
     tilt:Math.sin(buildingCamera.elevation*Math.PI/180),x:0,y:0,walls:'cutaway',dispatchState};
   overviewScene.drawBuilding(plans,view,{},buildingExpanded?2:0);
@@ -1553,7 +1538,7 @@ function drawZhongyiPlan(level, projection) {
   overviewScene ??= ZhongyiFloorplan.createScene(canvas,true);
   overviewScene.resize();
   const dispatchState=wardSceneDispatch(documentMap,replay || viewingCurrentRun()?state:null,selectedScanRobot());
-  const plan=wardSceneFloors(documentMap,sceneFleetOnFloor,dispatchState)
+  const plan=currentWardPlans(dispatchState)
     .find(item=>documentMap.floors[item.level-1]===level);
   const previewRoutes=preview.filter(route=>route.floor_id===level.id&&route.path.length);
   for (const route of previewRoutes) {
@@ -1640,32 +1625,6 @@ function drawPerception(level) {
     block({x,y,width,height},z,colors);
   }
 }
-function visibleBedVitals() {
-  return (replay || matchesCurrentMapRun()) ? latestVitals(state?.samples,state?.bed_revisions) : new Map();
-}
-function bedInspectionHeight(bed) {return objectHeight(bed)+.28;}
-function drawBedVitals(level,beds,elevated) {
-  if (!beds.size) return;
-  ctx.save();
-  ctx.font='600 12px sans-serif';
-  ctx.textAlign='center';
-  for (const object of level.objects) {
-    if (!beds.has(object.id)) continue;
-    const {color,label} = beds.get(object.id);
-    const height = elevated && object.kind==='bed' ? bedInspectionHeight(object) : .04;
-    polygon(corners3(object,height),color+'55');
-    ctx.strokeStyle=color;
-    ctx.lineWidth=3;
-    ctx.stroke();
-    const [x,y] = project3(object.x,object.y,height);
-    ctx.fillStyle=color;
-    const width = ctx.measureText(label).width+10;
-    ctx.fillRect(x-width/2,y-8,width,16);
-    ctx.fillStyle='#fff';
-    ctx.fillText(label,x,y+4);
-  }
-  ctx.restore();
-}
 function drawTaskBedSelection(level) {
   if ($('taskEditor').hidden || !taskBeds.size) return;
   for (const service of level.objects) {
@@ -1691,14 +1650,12 @@ draw = function() {
     drawZhongyiPlan(floor(),frameProjection);
     drawPerception(floor());
     drawTaskBedSelection(floor());
-    const results = bedVitalsOnFloor(floor(),visibleBedVitals());
-    drawBedVitals(floor(),results,raisedView);
     drawModelingGuides();
     drawShaftPlacement();
     drawDoorRoomLabels(floor());
     drawScaleBar(frameProjection.scale);
     drawFootprintPreview();
-    refreshCanvasTooltip(results);
+    refreshCanvasTooltip();
   } finally {
     frameProjection = null;
   }

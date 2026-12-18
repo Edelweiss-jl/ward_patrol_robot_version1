@@ -25,13 +25,13 @@
 </div><section><h2>任务</h2><table><thead><tr><th>任务</th><th>床位</th><th>车辆</th><th>状态</th></tr></thead><tbody id="tasks"></tbody></table></section></div>
 <section><h2>巡检操作</h2><div id="manualControls"><label>床位 <select id="bed"></select></label><button id="create">创建巡查任务</button><button id="sample">手动采样</button></div><div><button id="pause">暂停</button><button id="resume">继续</button><label>倍速 <select id="speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select></label></div>
 <p><a id="censusLink" href="/beds">床位管理</a> · <a href="/#tasks">巡检任务</a></p>
-<h2>导出</h2><a href="/api/csv/arrivals" download="arrivals.csv">到站</a><a href="/api/csv/vitals" download="vitals.csv">体征</a><a href="/api/csv/summary" download="summary.csv">任务汇总</a><a href="/api/csv/events" download="events.csv">事件</a><h2>事件时间线</h2><pre id="events"></pre></section></main>
+<h2>导出</h2><a href="/api/csv/arrivals" download="arrivals.csv">到站</a><a href="/api/csv/vitals" download="vitals.csv">体征</a><a href="/api/csv/summary" download="summary.csv">任务汇总</a><a href="/api/csv/events" download="events.csv">事件</a><h2>实时记录</h2><pre id="events"></pre></section></main>
 <script src="/vitals.js"></script>
 <script src="/zhongyi-floorplan.js"></script>
 <script src="/ward-map-scene.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-let layout,state,bedUnderPointer;
+let layout,state;
 async function command(data){const response=await fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!response.ok)alert(await response.text());}
 $('create').onclick=()=>command({action:'create_task',bed:$('bed').value});
 $('sample').onclick=()=>command({action:'trigger_sample',bed:$('bed').value});
@@ -69,30 +69,16 @@ function mapHit(event) {
   return scene.objectAt(event.clientX-bounds.left,event.clientY-bounds.top);
 }
 resetView(view);
-function updateBedTitle(latest) {
-  const result=latest.get(bedUnderPointer);
-  mapCanvas.title=result ? Object.values(bedInspectionDetails(result)).filter(Boolean).join(' · ') : '';
-}
 mapCanvas.onpointerdown=event=>{
   if (!layout || !view.is3D || !event.isPrimary || event.button!==0) return;
   orbit=beginOrbit(event,view);
-  bedUnderPointer=undefined;
-  mapCanvas.title='';
   mapCanvas.setPointerCapture(event.pointerId);
   syncMapView();
 };
 mapCanvas.onpointermove=event=>{
-  if (orbit) {
-    const change=dragOrbit(orbit,event);
-    if (change) {Object.assign(view,change);draw();}
-    return;
-  }
-  if (!layout || !state) return;
-  const object=mapHit(event);
-  const floor=layout.floors[(object?.level??0)-1];
-  bedUnderPointer=floor?.objects.find(item=>item.kind==='service'&&
-    (item.id===object.id||item.bed_id===object.id))?.id;
-  updateBedTitle(latestVitals(state.samples,state.bed_revisions));
+  if (!orbit) return;
+  const change=dragOrbit(orbit,event);
+  if (change) {Object.assign(view,change);draw();}
 };
 function endMapOrbit(event) {
   if (orbit?.pointer!==event.pointerId) return;
@@ -106,7 +92,6 @@ function endMapOrbit(event) {
 }
 mapCanvas.onpointerup=mapCanvas.onpointercancel=endMapOrbit;
 mapCanvas.addEventListener('lostpointercapture',endMapOrbit);
-mapCanvas.onpointerleave=()=>{bedUnderPointer=undefined;mapCanvas.title='';};
 function zoomMap(factor) {
   view.zoom=Math.max(.55,Math.min(2.5,view.zoom*factor));
   draw();
@@ -121,13 +106,12 @@ function draw() {
   const levels=new Map(layout.floors.map((item,index)=>[item.id,index+1]));
   const dispatchState=wardSceneDispatch(layout,state);
   const plans=wardSceneFloors(layout,level=>state.robots.filter(robot=>
-    (robot.floor_id??layout.floors[0].id)===level.id),dispatchState);
+    (robot.floor_id??layout.floors[0].id)===level.id),dispatchState,latestConfirmedVitals(state));
   const plan=plans[levels.get(floorId)-1];
   scene.resize();
   const renderView={...view,dispatchState};
   if (plan || plans.length===1) scene.draw(plan||plans[0],renderView,new Set());
   else scene.drawBuilding(plans,renderView,{},expanded?2:0);
-  updateBedTitle(latestVitals(state.samples,state.bed_revisions));
 }
 async function loadMap(key) {
   const response=await fetch('/api/maps/current',{cache:'no-store'});
@@ -203,8 +187,8 @@ stream.onmessage=event=>{
     }
     return row;
   }));
-  $('events').textContent=(state.events||[]).slice(-80).map(e=>
-    `${e.event_id} | 步 ${e.step} | ${e.event} | ${e.task_id||''} ${e.sample_id||''} ${e.reason||''}`).join('\n');
+  renderVitalsEventLog($('events'),(state.events||[]).slice(-80),e=>
+    [e.event_id,'步 '+e.step,e.event,e.task_id,e.sample_id,e.reason].filter(Boolean).join(' | '));
   draw();
 };
 stream.onerror=()=>{$('status').textContent='连接中断，正在重连';};

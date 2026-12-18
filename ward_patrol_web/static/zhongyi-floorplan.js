@@ -332,14 +332,15 @@ function createScene(canvas, existingBuffer = false) {
             shape([{x:rect.left,y:rect.top},{x:rect.right,y:rect.top},{x:rect.right,y:rect.bottom},
                 {x:rect.left,y:rect.bottom}].map(p => project(p)),fill,stroke,2,dash);
         }
-        function caption(p,label,color, background) {
-            ctx.font = "600 11px Microsoft YaHei, sans-serif";
+        function caption(p,label,color,background,size=11) {
+            ctx.font = `${size===11 ? 600 : 700} ${size}px Microsoft YaHei, sans-serif`;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             if (background) {
                 const labelWidth=ctx.measureText(label).width+13;
                 ctx.fillStyle=background;
-                ctx.fillRect(p.x-labelWidth/2,p.y-8,labelWidth,16);
+                const labelHeight=size+5;
+                ctx.fillRect(p.x-labelWidth/2,p.y-labelHeight/2,labelWidth,labelHeight);
             }
             ctx.fillStyle=color;
             ctx.fillText(label,p.x,p.y);
@@ -368,17 +369,17 @@ function createScene(canvas, existingBuffer = false) {
         for (let y=gridStep;y<plan.width;y+=gridStep) shape([project({x:0,y}),project({x:plan.length,y})],null,view.is3D ? "#d2dcd7" : "#e5ede8");
 
         const faces = [];
-        const extrude = (obj,points,bottom,top,palette,edge="#253b493d") => {
+        const extrude = (obj,points,bottom,top,palette,edge="#253b493d",topStroke=.65) => {
             if (top <= bottom) return;
             const low=points.map(p => project(p,bottom)), high=points.map(p => project(p,top));
-            const push=(polygon,color) => faces.push({obj,polygon,color,edge,seeThrough:fullWalls && obj.kind==="wall",
+            const push=(polygon,color,line=.65) => faces.push({obj,polygon,color,edge,line,seeThrough:fullWalls && obj.kind==="wall",
                 depth:polygon.reduce((sum,p)=>sum+p.depth,0)/polygon.length});
             for (let i=0;i<4;i++) {
                 const j=(i+1)%4;
                 if (high[j].x>=high[i].x) continue;
                 push([low[i],low[j],high[j],high[i]],palette[i%2]);
             }
-            push(high,palette[2]);
+            push(high,palette[2],topStroke);
         };
         function drawObject(obj, points, fill, stroke, line, dash) {
             const polygon = points.map(p => project(p));
@@ -387,7 +388,7 @@ function createScene(canvas, existingBuffer = false) {
         }
         const zones = zoneOutlines(plan.objects);
         const zoneColors = layer?.zoneColors ?? zonePalette([plan]);
-        const labels=[];
+        const labels=[], bedLabels=[];
         const equipmentPalettes={conveyor:["#4e6871","#6d838c","#a7bdbe"],workbench:["#436c66","#57817a","#8bac9d"]};
         for (const obj of plan.objects.filter(o=>o.kind==="area")) {
             const style=AREA_STYLES[obj.area_type];
@@ -596,16 +597,24 @@ function createScene(canvas, existingBuffer = false) {
                     }else drawObject(obj,points,coat[1],coat[0],2);
                 } else if (obj.wardKind==="bed" || obj.wardKind==="furniture") {
                     const bed=obj.wardKind==="bed";
-                    const palette=bed ? ["#598e93","#72a9ac","#b7d6ce"] : ["#8a7763","#a28b72","#bea587"];
+                    const mark=obj.bedMark;
+                    const palette=mark?.palette ?? (bed ? ["#598e93","#72a9ac","#b7d6ce"] : ["#8a7763","#a28b72","#bea587"]);
+                    const bedEdge=mark ? palette[0] : "#52727b";
+                    const pillowPalette=mark?.palette ?? ["#b1cccd","#c3ddda","#e5f1ed"];
+                    const pillowEdge=mark ? palette[0] : "#86a6a8";
                     const pillow=bed ? {...obj,...local(obj,0,-obj.width*.30),
                         length:obj.length*.76,width:obj.width*.23} : null;
                     if (view.is3D) {
-                        extrude(obj,points,0,objectHeight(obj),palette,"#52727b");
+                        extrude(obj,points,0,objectHeight(obj),palette,bedEdge,mark ? 4 : .65);
                         if (pillow) extrude(obj,footprint(pillow),obj.height,obj.height+.09,
-                            ["#b1cccd","#c3ddda","#e5f1ed"],"#86a6a8");
+                            pillowPalette,pillowEdge);
                     } else {
-                        drawObject(obj,points,palette[2],pick?"#146d59":palette[0],pick?2.5:1.2);
-                        if (pillow) shape(footprint(pillow).map(p=>project(p)),"#e5f1ed","#86a6a8",1);
+                        drawObject(obj,points,palette[2],mark ? bedEdge : pick?"#146d59":palette[0],mark ? 4 : pick ? 2.5 : 1.2);
+                        if (pillow) shape(footprint(pillow).map(p=>project(p)),pillowPalette[2],pillowEdge,1);
+                    }
+                    if (mark) {
+                        const label=project(obj,view.is3D ? objectHeight(obj)+.02 : 0);
+                        bedLabels.push([label,mark.label,"#fff",bedEdge,13]);
                     }
                 } else if (obj.kind==="column") {
                     if (view.is3D) extrude(obj,points,0,objectHeight(obj,plan.height ?? 3),
@@ -637,7 +646,7 @@ function createScene(canvas, existingBuffer = false) {
         }
         if (view.is3D) {
             faces.sort((a,b)=>a.depth-b.depth);
-            faces.forEach(face=>shape(face.polygon,face.color,face.edge,.65));
+            faces.forEach(face=>shape(face.polygon,face.color,face.edge,face.line));
             surfaces = surfaces.concat(faces);
         } else {
             for (const {code,rect} of zones) {
@@ -785,6 +794,7 @@ function createScene(canvas, existingBuffer = false) {
             }
             for (const label of slotLabels) caption(...label);
         }
+        for (const label of bedLabels) caption(...label);
         return ends.length;
     }
     function drawBuilding(floors, view, zoneLabels = {}, spread = 0, focusZone = null, selected = new Set()) {

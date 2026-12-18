@@ -2042,6 +2042,13 @@ const eventLabels={
   task_resumed:'任务从断点恢复',
   escape_maneuver:'卡死后脱困退让'
 };
+function renderRuntimeEvents(events) {
+  const beds = new Map(taskDestinations().map(bed=>[bed.id,bed.label]));
+  renderVitalsEventLog($('events'),events.slice(-35),event=>{
+    const label = eventLabels[event.event] || event.event;
+    return [event.event_id,'步'+event.step,label,event.task_id,event.reason].filter(Boolean).join(' ');
+  },id=>beds.get(id));
+}
 const TERMINAL_VISIT_STATES=['completed','cancelled','expired'];
 function taskCanRerun(record,visits) {
   if (replay || record.archived || !record.map_id) return false;
@@ -2931,8 +2938,7 @@ function renderState() {
   renderPassageMonitor(visible);
   renderPerceptionMonitor(visible);
   scheduleTaskQueueRefresh();
-  $('events').textContent=visible && (replay || state?.started)
-    ? (state.events||[]).slice(-35).map(e=>`${e.event_id} 步${e.step} ${eventLabels[e.event]||e.event} ${e.task_id||''} ${e.reason||''}`).join('\n') : '';
+  renderRuntimeEvents(visible && (replay || state?.started) ? state.events || [] : []);
   draw();
 }
 function cancelReplayLoad() {

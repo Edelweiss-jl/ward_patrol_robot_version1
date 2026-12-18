@@ -174,7 +174,7 @@ function createWalkMesh(floor, showInventory, includeRoom=true) {
             if (top>.03) box(obj,0,top,["#528597","#6397a3","#6eb2bb"]);
             else flat(footprint(obj),Math.max(.005,top),"#6eb2bb");
         } else {
-            box(obj,0,objectHeight(obj,ceiling),obj.wardKind==="bed" ? ["#598e93","#72a9ac","#b7d6ce"] :
+            box(obj,0,objectHeight(obj,ceiling),obj.wardKind==="bed" ? (obj.bedMark?.palette ?? ["#598e93","#72a9ac","#b7d6ce"]) :
                 obj.wardKind==="runtime-obstacle" ? ["#a04835","#c96545","#efa568"] : steel);
         }
     }

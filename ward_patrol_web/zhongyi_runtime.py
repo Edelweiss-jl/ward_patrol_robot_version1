@@ -106,6 +106,7 @@ class ZhongyiRuntime:
         self.locations = service_beds(document)
         self.stays = {}
         self.samples = {}
+        self.requested_sample_jobs = set()
         self.transport = transport
         self.sampler = SimulatedVitals(load_config()) if census and not transport else None
         self.event_cursor = 0
@@ -238,15 +239,16 @@ class ZhongyiRuntime:
             self.event_cursor = row['id']
             self._emit(names.get(row['kind'],row['kind']), task_id=str(row['job_id']) if row['job_id'] else None,
                        robot_id=self.aliases.get(row['robot']), reason=self._display_detail(row['detail']))
-            if row['kind']=='完成':
+            if row['kind']=='到站' and row['job_id']:
                 self._sample(str(row['job_id']), self.aliases.get(row['robot']))
         with (self.directory/'snapshots.jsonl').open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(self.snapshot(), ensure_ascii=False)+'\n')
 
     def _sample(self, job, robot):
         spec = self.specs.get(job)
-        if not self.census or not spec or spec['bed_id'] not in self.locations:
+        if not self.census or not spec or spec['bed_id'] not in self.locations or job in self.requested_sample_jobs:
             return
+        self.requested_sample_jobs.add(job)
         bed = spec['bed_id']
         status, stay, profile = self.census.sampling_context(self.locations[bed])
         if not stay or stay != self.stays[job]:

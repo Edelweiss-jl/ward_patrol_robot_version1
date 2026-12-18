@@ -1,10 +1,12 @@
 """Windows double-click launcher. Called with the project's isolated interpreter."""
 from importlib import metadata
+import json
 import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
+from urllib.request import ProxyHandler, build_opener
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,12 +49,36 @@ def choose_port():
     return 8000
 
 
+def choose_mqtt_port():
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", 1883))
+        except OSError:
+            probe.bind(("127.0.0.1", 0))
+            print("1883 端口不可用，MQTT 将使用其他本机端口。")
+        return probe.getsockname()[1]
+
+
 def open_workbench(url):
     if os.environ.get("WARD_NO_BROWSER") != "1":
         try:
             os.startfile(url)
         except OSError:
             print("无法打开默认浏览器，请手动访问", url)
+
+
+def reopen_workbench(url):
+    try:
+        with build_opener(ProxyHandler({})).open(url + "/api/capabilities", timeout=3) as response:
+            capabilities = json.load(response)
+    except (OSError, ValueError) as exc:
+        raise SystemExit("现有工作台暂未响应，请检查原启动窗口。") from exc
+    if not capabilities.get("mqtt"):
+        raise SystemExit("现有工作台正在使用本地采样。请结束巡检，在原窗口按 Ctrl+C，然后重新双击本脚本启用 MQTT。")
+    if capabilities.get("mqtt_connected") is False:
+        raise SystemExit("现有工作台的 MQTT 尚未连接，请查看原启动窗口。")
+    print(f"已启动 MQTT 工作台，网页地址 {url}")
+    open_workbench(url)
 
 
 def launch():
@@ -73,7 +99,7 @@ def launch():
             lock.seek(1)
             port = lock.read()
             if port.isdigit() and 0 < int(port) < 65536:
-                open_workbench(f"http://127.0.0.1:{int(port)}")
+                reopen_workbench(f"http://127.0.0.1:{int(port)}")
             else:
                 print("工作台正在启动，请查看原窗口。")
             return
@@ -83,13 +109,16 @@ def launch():
         sys.path.insert(0, str(ROOT))
         from ward_patrol_web import server
 
+        mqtt_port = choose_mqtt_port()
+
         def ready(url):
             lock.write(url.rsplit(":", 1)[1].encode("ascii"))
+            print(f"MQTT 已连接，代理端口 {mqtt_port}。网页地址 {url}")
             print("请保持此窗口开启。按 Ctrl+C 停止工作台。")
             open_workbench(url)
 
-        print("[3/3] 正在启动病区巡查工作台（本地模拟采样）…")
-        server.main(["--no-mqtt", "--port", str(choose_port())], on_ready=ready)
+        print("[3/3] 正在启动病区巡查工作台（MQTT 模拟采样）…")
+        server.main(["--port", str(choose_port()), "--mqtt-port", str(mqtt_port)], on_ready=ready)
 
 
 if __name__ == "__main__":

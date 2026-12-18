@@ -22,7 +22,7 @@ from ward_patrol.runtime.mqtt import SamplingLink
 
 
 class SimRunner(threading.Thread):
-    def __init__(self, mqtt=True, gui=False, workspace=None, engine='editable'):
+    def __init__(self, mqtt=True, gui=False, workspace=None, engine='editable', mqtt_port=1883):
         super().__init__(daemon=True)
         self.mqtt = mqtt
         self.gui = gui
@@ -34,6 +34,7 @@ class SimRunner(threading.Thread):
         self.incoming = Queue()
         self.workspace = workspace
         self.engine = engine
+        self.mqtt_port = mqtt_port
         self.transport = None
         self.preparation_error = None
 
@@ -55,7 +56,7 @@ class SimRunner(threading.Thread):
                 self.state = dict(engine='zhongyi', robots=[], tasks=[], events=[])
                 if self.mqtt:
                     from .native_mqtt import WardMQTT
-                    self.transport = WardMQTT(self.workspace.root)
+                    self.transport = WardMQTT(self.workspace.root, port=self.mqtt_port)
                     self.transport.start()
             self.core = core
             self.ready.set()
@@ -207,7 +208,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == '/api/capabilities':
                 runner = self.server.runner
                 engine = getattr(runner, 'engine', 'editable')
-                self.reply(dict(engine=engine, mqtt=getattr(runner,'mqtt',False)))
+                transport = runner.transport
+                self.reply(dict(engine=engine, mqtt=runner.mqtt,
+                                mqtt_connected=(transport.status()['connected'] if transport else bool(runner.snapshot().get('mqtt'))),
+                                mqtt_port=transport.port if transport else None))
                 return
             if url.path == '/api/run-elevators':
                 run_id = parse_qs(url.query).get('run_id', [''])[0]
@@ -399,6 +403,7 @@ class Handler(BaseHTTPRequestHandler):
 def main(argv=None, *, on_ready=None):
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=8000)
+    parser.add_argument('--mqtt-port',type=int,default=1883,help='内置 MQTT 代理的本机端口')
     parser.add_argument('--no-mqtt',action='store_true',help='在运行进程内模拟体征采样')
     parser.add_argument('--gui',action='store_true')
     parser.add_argument('--engine',choices=('editable','zhongyi'),help='默认使用中医引擎和内置 MQTT，GUI 使用 editable')
@@ -409,7 +414,7 @@ def main(argv=None, *, on_ready=None):
     if args.engine=='zhongyi' and args.gui:
         parser.error('中医执行引擎仅支持 Web 仿真')
     workspace=Workspace(args.workspace)
-    runner=SimRunner(not args.no_mqtt,args.gui,workspace=workspace,engine=args.engine)
+    runner=SimRunner(not args.no_mqtt,args.gui,workspace=workspace,engine=args.engine,mqtt_port=args.mqtt_port)
     runner.start()
     runner.ready.wait(15)
     if runner.error or not runner.ready.is_set():
