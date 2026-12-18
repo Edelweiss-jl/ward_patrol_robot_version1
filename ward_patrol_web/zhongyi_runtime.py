@@ -3,7 +3,7 @@ from collections import deque
 from datetime import datetime, timezone
 from ward_patrol_web.census import service_beds
 from ward_patrol.runtime.vitals import SimulatedVitals
-from ward_patrol_vitals_mqtt.vitals_mqtt import load_config
+from ward_patrol.vitals import load_config
 from pathlib import Path
 import json
 import re

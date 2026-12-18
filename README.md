@@ -4,9 +4,11 @@
 
 **第一次运行建议先用内置地图、单台车和一张床。** 基础演示只需要 Python 和浏览器，无需 GPU、Node.js、云端密钥或外部 MQTT 服务。项目用于教学和仿真，请使用虚构资料。
 
-[快速启动](#快速启动) · [第一次巡查](#第一次巡查) · [功能与入口](#功能与入口) · [启动选项](#启动选项) · [可选依赖](#可选依赖) · [常见问题](#常见问题) · [测试与开发](#测试与开发)
+[快速启动](#快速启动) · [第一次巡查](#第一次巡查) · [功能与入口](#功能与入口) · [启动选项](#启动选项) · [可选依赖](#可选依赖) · [常见问题](#常见问题) · [项目结构](#项目结构)
 
 ## 快速启动
+
+新克隆时可使用下方的 `--depth 1` 命令，只下载当前版本。已有仓库无需重新克隆。
 
 ### Windows 一键安装和启动
 
@@ -18,7 +20,7 @@
 
 脚本使用 `zhongyi` 引擎和 `--no-mqtt` 本地采样，数据保存在 `outputs/`。默认打开 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。若端口已被占用，脚本会自动选择空闲端口，请以窗口打印的地址为准。若已有手动启动的服务在使用同一份数据，请先关闭它。
 
-一键安装支持地图编辑、三维预览、车队调度、床旁采样和历史回放。需要 `editable` 引擎或 PyBullet 图形窗口时，另按下方完整安装步骤补装物理仿真依赖。底图识别、IFC 和训练环境见[可选依赖](#可选依赖)。
+一键安装支持地图编辑、三维预览、车队调度、床旁采样和历史回放。需要 `editable` 引擎或 PyBullet 图形窗口时，另按下方完整安装步骤补装物理仿真依赖。底图识别和 IFC 导出见[可选依赖](#可选依赖)。
 
 ### 准备环境
 
@@ -34,7 +36,7 @@
 在准备存放项目的目录打开 PowerShell，依次运行以下命令。如果已经克隆过，直接进入仓库根目录。若已通过一键脚本创建 `venv`，可直接从升级 pip 的命令开始。
 
 ```powershell
-git clone https://github.com/Edelweiss-jl/ward_patrol_robot_version1.git
+git clone --depth 1 https://github.com/Edelweiss-jl/ward_patrol_robot_version1.git
 cd ward_patrol_robot_version1
 py -3.10 -m venv venv
 .\venv\Scripts\python.exe -m pip install --upgrade pip
@@ -42,7 +44,7 @@ py -3.10 -m venv venv
 .\venv\Scripts\python.exe -m pip check
 ```
 
-[Web 依赖清单](requirements/requirements_web.txt)包含 PyBullet、Paho MQTT 和 aMQTT。额外固定 NumPy 1.26.4，方便后续共用图像处理和训练环境。`pip check` 应显示 `No broken requirements found.`。如果安装停在 `Building wheel for pybullet`，见[常见问题](#常见问题)。
+[Web 依赖清单](requirements/requirements_web.txt)包含 PyBullet、Paho MQTT 和 aMQTT。额外固定 NumPy 1.26.4，方便后续共用图像处理环境。`pip check` 应显示 `No broken requirements found.`。如果安装停在 `Building wheel for pybullet`，见[常见问题](#常见问题)。
 
 所有命令都在包含 `ward_patrol_web/` 和 `requirements/` 的**仓库根目录**运行。直接指定虚拟环境的 Python 即可，无需激活环境或修改 PowerShell 执行策略。
 
@@ -110,7 +112,7 @@ python3.10 -m venv venv
 ### 调度、避障与充电
 
 - **路径规划**采用 A\* 首次寻路。默认引擎在剩余路线无需乘梯且需要绕行时尝试 D\* Lite，可复用上次的搜索结果。需要乘梯或增量搜索失败时回到 A\*。在「实时执行 → 车辆状态」查看改道次数与算法。
-- **多车策略**默认使用常规调度。准备巡查后，在「实时执行 → 运行设置与诊断 → 调度与避障策略」选择 Maskable PPO 派车、PPO 雷达避障、MAPPO 车队协同或联合策略，再点「应用策略」。工作台读取仓库内的 [JSON 策略](ward_patrol/zhongyi/trained/)，无需先训练。该面板还可查看训练曲线和策略对比。
+- **多车策略**默认使用常规调度。准备巡查后，在「实时执行 → 运行设置与诊断 → 调度与避障策略」选择 Maskable PPO 派车、PPO 雷达避障、MAPPO 车队协同或联合策略，再点「应用策略」。工作台读取仓库内的 [JSON 策略](models/dispatch/)，无需先训练。该面板还可查看训练曲线和策略对比。
 - **实时监控**中的橙点表示固定物体回波，红点表示车辆或动态障碍回波。乘梯时暂停展示该车射线。「车速」调整水平行驶速度（0.25–2 米/仿真秒），「倍速」改变整体仿真时钟。
 - **固定车位**默认在电量不高于 50% 时充至 100%。每台车要绑定独立的普通停车点。修改车辆阈值后保存车队并重新准备巡查。
 - **共享充电桩**可在地图中拖入，也可将未分配的车位改为共享桩。桩位和对接区应避开电梯口、候梯区和窄通道。车辆续航不足时优先预约同层可达空桩，跨层时先预约再乘梯，通常补至 80%。默认每仿真分钟增加 20 个百分点，暂停或结束后停止变化。预约、等待、充电和释放可在车辆状态与事件记录中查看。
@@ -134,7 +136,7 @@ python3.10 -m venv venv
 ```
 
 - `--engine zhongyi` 是默认的中医引擎，支持三维巡检、多车策略和床旁停留采样。已完成且未归档的普通任务可「重新执行」，生成独立的新任务。异常复检从异常处理入口下发。
-- `--engine editable` 支持人工确认、管理封路、行人交涉、推车搬移和[高级调度参数](docs/fast-dispatch.md)。任务重新执行时沿用编号，进度按最新轮次计算。`--gui` 仅适用于此引擎。
+- `--engine editable` 支持人工确认、管理封路、行人交涉、推车搬移和高级调度参数。任务重新执行时沿用编号，进度按最新轮次计算。`--gui` 仅适用于此引擎。
 - `--port` 只改变 HTTP 端口。改成 8080 后打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)，本文其他本地链接也要替换端口。
 - `--workspace` 指定数据目录，默认是 `outputs/`。使用新的空目录可以从内置模板重新开始，原目录的数据仍会保留。
 
@@ -182,20 +184,9 @@ python3.10 -m venv venv
 .\venv\Scripts\python.exe -m pip check
 ```
 
-本地 YOLO 使用仓库自带的 [baseline.pt](artifacts/detect/weights/baseline.pt)。安装时需要能访问 PyTorch 的 CPU 软件源。勾选「深度学习识别」后重新建模，查看状态提示确认实际使用的识别方式。只做 YOLO 识别无需云端密钥。
+本地 YOLO 使用仓库自带的 [baseline.pt](models/detect/baseline.pt)。安装时需要能访问 PyTorch 的 CPU 软件源。勾选「深度学习识别」后重新建模，查看状态提示确认实际使用的识别方式。只做 YOLO 识别无需云端密钥。
 
 如果要改用云端识别，先安装平面图依赖。在项目根目录将 [.env.example](.env.example) 复制为 `.env`，已存在时直接编辑。填写 `VLM_API_KEY`，按服务商配置 `VLM_BASE_URL` 和 `VLM_MODEL`，重启后勾选「云端视觉模型」。启用时会将图像发送给所配置的服务商，请仅使用可分享的演示图，勿提交密钥或真实资料。
-
-### 训练与评估
-
-工作台里切换已有策略无需执行以下命令。要重新训练多车策略，可将实验结果写入独立目录，保留仓库自带模型。
-
-```powershell
-.\venv\Scripts\python.exe -X utf8 -m pip install -r requirements/requirements_training.txt numpy==1.26.4
-.\venv\Scripts\python.exe -X utf8 -m tools.train_deep --seed 42 --updates 32 --batch 4 --eval 10 --output outputs/experiment
-```
-
-训练、续训和评估参数见[深度强化学习训练与验证](docs/深度强化学习训练与验证.md)。单车与双车 PPO 实验使用独立的 [PPO 依赖清单](requirements/requirements_ppo.txt)，可参考[单车 PPO](docs/guides/README_ppo.md)、[双车 PPO](docs/guides/README_dual_ppo.md) 和[自适应规划](docs/guides/README_adaptive_patrol.md)。
 
 ## 数据与协作
 
@@ -219,32 +210,24 @@ python3.10 -m venv venv
 | 任务完成但没有体征 | 确认下发前已办理入住，巡查期间未出院或更换入住记录。使用 MQTT 时再检查连接和采样回执 |
 | 三维视图空白或缺少建模模块 | 先检查浏览器 WebGL 和硬件加速。若提示缺少 `cv2`、`PIL` 或 `ifcopenshell`，安装对应的[可选依赖](#可选依赖)后重启 |
 
-## 测试与开发
+## 项目结构
 
-基础环境可先执行下面的快速回归，覆盖工作台、地图版本、跨层采样、任务重跑和增量重规划。部分前端检查调用 `node`，未安装 Node.js 时会跳过相应检查。
+仓库主分支仅维护 Web 工作台。首次运行从根目录的 [一键启动.bat](一键启动.bat) 开始，手动启动入口为 [server.py](ward_patrol_web/server.py)。
 
-```powershell
-.\venv\Scripts\python.exe -X utf8 -m unittest tests.test_workbench tests.test_team_integration -v
-```
-
-完整回归还涵盖平面图、IFC 和 PPO。先安装以下测试依赖，并确保系统可调用 `node`。运行联调脚本前，请先停止正在使用 1883 和 8011 端口的服务。
-
-```powershell
-.\venv\Scripts\python.exe -X utf8 -m pip install -r requirements/requirements_plan_extract.txt -r requirements/requirements_bim.txt -r requirements/requirements_ppo.txt
-.\venv\Scripts\python.exe -m pip check
-.\venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -v
-.\venv\Scripts\python.exe -X utf8 -m tools.verify_stage1
-```
-
-联调脚本会自行启动临时代理、采样服务和 Web 服务，结果写入 `outputs/stage1_acceptance/`。
-
-| 目录 | 内容 |
+| 路径 | 用途 |
 | --- | --- |
-| [ward_patrol_web/](ward_patrol_web/) | HTTP 服务、实时状态推送、工作台前端、床位管理、任务与回放 |
-| [ward_patrol/](ward_patrol/) | 地图、仿真引擎、调度、避障、充电、底图识别及强化学习 |
-| [ward_patrol_vitals_mqtt/](ward_patrol_vitals_mqtt/) | 独立模拟体征服务 |
-| [requirements/](requirements/) · [artifacts/](artifacts/) | 分模块依赖、识别权重、实验模型与评估结果 |
-| [tests/](tests/) · [tools/](tools/) | 回归测试、验收脚本、训练与评估工具 |
-| [docs/](docs/) | 操作指南、算法说明与测试报告 |
+| [ward_patrol_web/](ward_patrol_web/) | 启动器、HTTP 接口、工作区存储、床位与异常管理、回放 |
+| [ward_patrol_web/static/](ward_patrol_web/static/) | 浏览器页面、样式、交互、三维渲染及本地前端库 |
+| [ward_patrol/maps/](ward_patrol/maps/) 和 [planning/](ward_patrol/planning/) | 地图模板、几何校验、电梯配置、A* 和 D* Lite 规划 |
+| [ward_patrol/zhongyi/](ward_patrol/zhongyi/) | 默认引擎的多车派发、避障、充电、策略推理与回放场景 |
+| [ward_patrol/runtime/](ward_patrol/runtime/) | Web 共用的采样、通信和车辆校验，以及 editable 引擎与物理场景 |
+| [ward_patrol/vitals/](ward_patrol/vitals/) | 体征模拟、分析、MQTT 协议与配置 |
+| [ward_patrol/map_extract/](ward_patrol/map_extract/) 和 [detect/](ward_patrol/detect/) | 底图提取、物体检测、云端识别与 IFC 导出 |
+| [models/](models/) | 工作台使用的检测权重、策略参数和对照模型 |
+| [requirements/](requirements/) | 工作台、物理仿真、图像处理和 IFC 的安装清单 |
 
-进一步阅读可从[技术与算法导读](docs/技术与算法导读.md)开始，再按需查看[电梯与井道](docs/elevator-modeling.md)、[D* Lite 增量重规划](docs/dstar-lite.md)、[多车拥堵与行人避障](docs/多车拥堵与行人避障扩训.md)、[联合调度独立测试](docs/联合调度独立测试.md)及[逐场对照数据](docs/联合策略逐场对照.csv)。
+本地生成的 `venv/` 和 `outputs/` 分别保存运行环境和业务数据，均不纳入版本管理。更新已有项目时请先停止服务，保留这两个目录。
+
+### 查找历史版本
+
+离线训练、早期独立仿真、实验报告、项目结构记录保存在[整理前的版本 f0f507d](https://github.com/Edelweiss-jl/ward_patrol_robot_version1/tree/f0f507d3bc7b7aa5b7612c0a6d1b7282da2124ed)。如需复现实验，请将该版本下载到单独目录，使用其中的依赖清单和说明。Web 端可以直接使用已导出的模型，不需要训练脚本。

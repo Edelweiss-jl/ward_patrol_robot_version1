@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from copy import deepcopy
 
-from tools.ward_env import episode, scenario
+from ward_patrol.zhongyi.scenarios import episode, scenario
 from ward_patrol.maps.geometry import DEFAULT_MODELS
 from ward_patrol.zhongyi import deep
 from .zhongyi_runtime import ZhongyiRuntime
@@ -35,7 +35,7 @@ def _demo(suite, mode):
         raise ValueError("缺少对照模型")
     controller = None if mode == "baseline" else deep.Controller(policy)
     if mode == "rules":
-        from tools.evaluate_traffic_rules import RulesOnly
+        from ward_patrol.zhongyi.scenarios import RulesOnly
         controller = RulesOnly(policy, ("team",))
     frames, events = [], []
     with TemporaryDirectory() as folder:

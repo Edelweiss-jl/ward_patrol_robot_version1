@@ -3,7 +3,7 @@ import math
 from types import SimpleNamespace
 
 from ward_patrol.maps.geometry import charger_approach, charger_placement_error
-from ward_patrol.simulation.dual_robot_demo import PatrolTask
+from ward_patrol.runtime.physics.fleet import PatrolTask
 
 CHARGE_TRIGGER_MARGIN = 5.0
 CHARGE_TARGET = 80.0

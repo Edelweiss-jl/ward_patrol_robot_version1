@@ -3,8 +3,8 @@ import json
 from pathlib import Path
 import time
 
-from ward_patrol_vitals_mqtt.vitals_mqtt.config import load_config
-from ward_patrol_vitals_mqtt.vitals_mqtt.mqtt_bus import MqttBus
+from ward_patrol.vitals.config import load_config
+from ward_patrol.vitals.mqtt_bus import MqttBus
 from ward_patrol.runtime.vitals import SimulatedVitals
 
 

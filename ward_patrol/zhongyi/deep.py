@@ -7,7 +7,7 @@ from . import dispatch, batch_policy
 from .lidar import RangeSensor, body
 from .pathfinding import coordinates, STEP
 
-ROOT = Path(__file__).parent / "trained"
+ROOT = Path(__file__).resolve().parents[2] / "models" / "dispatch"
 HEADS = ("dispatch", "local", "team")
 DIM = 18
 HIDDEN = 24

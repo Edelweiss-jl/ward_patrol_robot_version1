@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 
-MODEL = Path(__file__).with_name("policy_values.json")
+MODEL = Path(__file__).resolve().parents[2] / "models" / "dispatch" / "policy_values.json"
 ARMS = {
     "batch": ("nearest", "reserve", "energy"),
     "single": ("nearest", "energy"),

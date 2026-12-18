@@ -6,8 +6,7 @@
     dstar_api.py     会话管理 + JSON 协议 + 地图转栅格（本文）
     planning/*.py    纯算法，不依赖 HTTP、不依赖前端
 
-这样算法可以单独测试（tests/test_dstar_lite.py 直接调用本模块），
-也不用为了跑路径规划而启动 PyBullet 仿真。
+路径规划可独立运行，无需启动 PyBullet 仿真。
 
 接口一览
 --------

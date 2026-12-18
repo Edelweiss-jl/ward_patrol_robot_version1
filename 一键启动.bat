@@ -40,7 +40,7 @@ if errorlevel 1 goto broken
 if not exist "venv\pyvenv.cfg" goto broken
 "%VENV_PY%" -I -c "import sys; sys.exit(not (sys.prefix != sys.base_prefix and sys.version_info >= (3,10) and sys.maxsize > 2**32))"
 if errorlevel 1 goto broken
-"%VENV_PY%" -I -X utf8 -u tools\launch_windows.py
+"%VENV_PY%" -I -X utf8 -u ward_patrol_web\launcher.py
 if errorlevel 1 goto failed
 popd
 exit /b 0

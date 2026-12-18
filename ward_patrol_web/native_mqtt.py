@@ -10,9 +10,9 @@ from uuid import uuid4
 
 from ward_patrol.runtime.broker import local_broker
 from ward_patrol.runtime.mqtt import SamplingService
-from ward_patrol_vitals_mqtt.vitals_mqtt import load_config
-from ward_patrol_vitals_mqtt.vitals_mqtt.mqtt_bus import MqttBus
-from ward_patrol_vitals_mqtt.vitals_mqtt.protocol import loads
+from ward_patrol.vitals import load_config
+from ward_patrol.vitals.mqtt_bus import MqttBus
+from ward_patrol.vitals.protocol import loads
 
 
 class LocalBroker:

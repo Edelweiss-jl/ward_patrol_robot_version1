@@ -1,5 +1,5 @@
 """Generate and classify one simulated bedside sample."""
-from ward_patrol_vitals_mqtt.vitals_mqtt import VitalsAnalyzer, VitalsGenerator
+from ward_patrol.vitals import VitalsAnalyzer, VitalsGenerator
 
 
 def bed_check_without_vitals(request):

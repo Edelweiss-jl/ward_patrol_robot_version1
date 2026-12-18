@@ -6,7 +6,7 @@ import math
 from ward_patrol.maps.elevators import DEFAULT_ELEVATOR_CAPACITY
 from ward_patrol.maps.geometry import Planner, fits_opening
 from ward_patrol.maps.route_search import search
-from ward_patrol.simulation.dual_robot_demo import DT
+from ward_patrol.runtime.physics.fleet import DT
 
 
 BOARDING_WAIT_SECONDS = 5

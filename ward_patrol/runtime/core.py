@@ -9,7 +9,7 @@ from queue import Queue, Empty
 import uuid
 
 from ward_patrol.runtime.vitals import bed_check_without_vitals
-from ward_patrol.simulation.dual_robot_demo import DualRobotSimulation, DT
+from ward_patrol.runtime.physics.fleet import DualRobotSimulation, DT
 
 
 class Runtime(DualRobotSimulation):
@@ -115,7 +115,7 @@ class Runtime(DualRobotSimulation):
             return
         if self.vitals_sampler is None:
             from ward_patrol.runtime.vitals import SimulatedVitals
-            from ward_patrol_vitals_mqtt.vitals_mqtt import load_config
+            from ward_patrol.vitals import load_config
 
             self.vitals_sampler = SimulatedVitals(load_config())
         result = self.vitals_sampler.sample(request)

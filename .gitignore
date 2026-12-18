@@ -4,9 +4,7 @@ __pycache__/
 *.py[cod]
 .idea/
 .pytest_cache/
-/outputs/**
-!/outputs/**/
-!/outputs/**/README.md
+/outputs/
 .env
 .env.*
 !.env.example

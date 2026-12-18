@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-DEFAULT_WEIGHTS = Path('artifacts/detect/weights/baseline.pt')
+DEFAULT_WEIGHTS = Path(__file__).resolve().parents[2] / 'models' / 'detect' / 'baseline.pt'
 
 
 class DetectService:

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import math
 from types import SimpleNamespace
 
-from ward_patrol.simulation.dual_robot_demo import PatrolTask
+from ward_patrol.runtime.physics.fleet import PatrolTask
 
 
 CHARGE_THRESHOLD = 50.

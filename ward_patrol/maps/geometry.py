@@ -874,7 +874,7 @@ class MapStore:
 
 
 def legacy_map(kind):
-    from ward_patrol.simulation.complex_ward_demo import Ward
+    from ward_patrol.runtime.physics.ward import Ward
     ward = Ward(kind)
     document = blank_map(kind)
     document['id'] = kind

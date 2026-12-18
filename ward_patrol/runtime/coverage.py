@@ -5,7 +5,7 @@ import math
 import time
 
 from ward_patrol.runtime.elevator import Ride
-from ward_patrol.simulation.dual_robot_demo import PatrolTask
+from ward_patrol.runtime.physics.fleet import PatrolTask
 
 
 class FloorCoverage:

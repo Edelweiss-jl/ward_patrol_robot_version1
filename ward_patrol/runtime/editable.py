@@ -4,7 +4,7 @@ from dataclasses import asdict
 import json
 import math
 from types import SimpleNamespace
-from ward_patrol.simulation.physics import bullet as p
+from ward_patrol.runtime.physics.backend import bullet as p
 
 from ward_patrol.maps.geometry import Planner, charger_placement_error, compile_floor, footprint, validate
 from ward_patrol.runtime.core import Runtime, DT
@@ -17,7 +17,7 @@ from ward_patrol.runtime.passage import PassageExecution
 from ward_patrol.runtime.parking import ParkingExecution
 from ward_patrol.runtime.perception import PerceptionExecution, sensor_settings
 from ward_patrol.runtime.planning import FleetPlanning
-from ward_patrol.simulation.dual_robot_demo import RobotState
+from ward_patrol.runtime.physics.fleet import RobotState
 
 
 # Simulated percentage points consumed per meter actually driven.
