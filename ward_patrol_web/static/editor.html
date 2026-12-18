@@ -86,6 +86,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/console.css">
 <link rel="stylesheet" href="/workbench.css">
+<link rel="stylesheet" href="/bed-overview.css">
 <body class="workbench">
 <a class="skip-link" href="#workspaceMain">跳到工作区</a>
 <header class="app-header">
@@ -96,8 +97,63 @@
     <button type="button" data-section="configuration">配置</button>
     <button type="button" data-section="records">记录</button>
   </nav>
-  <div class="header-actions"><span class="service-state"><span class="connection-dot" id="workspaceConnectionDot"></span><span id="workspaceConnection">正在连接服务</span></span><button id="mqttButton" type="button" aria-haspopup="dialog" hidden>MQTT</button><button id="openGuide" type="button">帮助</button></div>
+  <div class="header-actions"><span class="service-state"><span class="connection-dot" id="workspaceConnectionDot"></span><span id="workspaceConnection">正在连接服务</span></span><button id="mqttButton" type="button" aria-haspopup="dialog" hidden>MQTT</button><button id="bedOverviewEntry" type="button" aria-haspopup="dialog" aria-controls="bedOverview">进入大屏页面</button><button id="openGuide" type="button">帮助</button></div>
 </header>
+<dialog id="bedOverview" class="bed-overview" aria-labelledby="bedOverviewTitle">
+  <div class="bed-overview-heading">
+    <div>
+      <h1 id="bedOverviewTitle">病区床位总览</h1>
+      <p id="bedOverviewScope">请选择病区地图</p>
+    </div>
+    <div class="bed-overview-actions">
+      <label for="bedOverviewMap">病区地图</label>
+      <select id="bedOverviewMap"></select>
+      <button id="bedOverviewFullscreen" type="button" hidden>全屏显示</button>
+      <a id="bedOverviewLink" href="/beds">床位管理</a>
+      <button id="bedOverviewReturn" type="button" autofocus>返回工作台</button>
+    </div>
+  </div>
+  <dl class="bed-overview-metrics">
+    <div><dt>床位总数</dt><dd id="bedOverviewTotal">—</dd></div>
+    <div class="bed-overview-occupied"><dt>已入住</dt><dd id="bedOverviewOccupied">—</dd></div>
+    <div class="bed-overview-pending"><dt>已登记待入住</dt><dd id="bedOverviewPending">—</dd></div>
+    <div class="bed-overview-vacant"><dt>空床</dt><dd id="bedOverviewVacant">—</dd></div>
+    <div><dt>入住率</dt><dd id="bedOverviewRate">—</dd></div>
+  </dl>
+  <div class="bed-overview-panels">
+    <section class="bed-overview-panel" aria-labelledby="bedOverviewDistributionTitle">
+      <h2 id="bedOverviewDistributionTitle">床位状态分布</h2>
+      <div id="bedOverviewDistribution" class="bed-overview-chart bed-overview-ring">
+        <div id="bedOverviewRingChart" class="bed-overview-canvas" aria-hidden="true"></div>
+        <div class="bed-overview-gauge" aria-hidden="true"><strong id="bedOverviewChartRate">—</strong><span>入住率</span></div>
+      </div>
+      <ul class="bed-overview-legend">
+        <li class="bed-overview-occupied">已入住</li>
+        <li class="bed-overview-pending">已登记待入住</li>
+        <li class="bed-overview-vacant">空床</li>
+      </ul>
+    </section>
+    <section class="bed-overview-panel" aria-labelledby="bedOverviewFloorTitle">
+      <h2 id="bedOverviewFloorTitle">各楼层床位分布</h2>
+      <div id="bedOverviewFloorChart" class="bed-overview-chart" aria-hidden="true"></div>
+      <details class="bed-overview-details">
+        <summary>查看分楼层明细</summary>
+        <div class="bed-overview-table">
+          <table aria-label="各楼层的床位数量与状态">
+            <thead><tr><th scope="col">楼层</th><th scope="col">总数</th><th scope="col">已入住</th><th scope="col">待入住</th><th scope="col">空床</th></tr></thead>
+            <tbody id="bedOverviewFloors"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  </div>
+  <div class="bed-overview-footer">
+    <p id="bedOverviewStatus" role="status"></p>
+    <output id="bedOverviewUpdated"></output>
+  </div>
+  <p id="bedOverviewChartStatus" role="status" hidden>图表加载失败，可以展开楼层明细查看数据。</p>
+  <p id="bedOverviewFullscreenStatus" role="status" hidden></p>
+</dialog>
 <div class="app-shell">
 <div class="workspace-content">
 <nav class="workspace-subnav" aria-label="分区导航" hidden>
@@ -613,4 +669,4 @@
   </div>
   <p id="astarStatus" role="status">A* 演示脚本未加载。请在本次巡查结束后重启 Web 服务，再刷新页面。</p>
 </dialog>
-<script src="/astar-demo.js"></script></body></html>
+<script src="/astar-demo.js"></script><script src="/bed-overview.js"></script></body></html>

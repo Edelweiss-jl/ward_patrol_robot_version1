@@ -1,0 +1,64 @@
+#bedOverview {
+  --bed-surface:#0e2234; --bed-line:#25445b; --bed-quiet:#9db7cd; --bed-text:#eff8ff;
+  --bed-occupied:#fc8986; --bed-pending:#ffce79; --bed-vacant:#5ce0b4;
+  width:100%; max-width:none; height:100dvh; max-height:none; margin:0; border:0;
+  padding:clamp(16px,3vw,58px); overflow-x:hidden; overflow-y:auto; color:var(--bed-text);
+  background:radial-gradient(ellipse at 17% -20%,#1c4660 0,transparent 62%),#091622;
+}
+#bedOverview[open] {display:flex; flex-direction:column; gap:clamp(14px,2.25vh,26px)}
+#bedOverview::backdrop {background:#071522}
+.workbench .header-actions #bedOverviewEntry {color:#fff; background:#146b5a; border-color:#146b5a}
+.workbench .header-actions #bedOverviewEntry:hover {background:#0f584a}
+.bed-overview-heading {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px 24px}
+#bedOverviewTitle {margin:0; font-size:clamp(28px,3.35vw,61px); line-height:1.1; letter-spacing:.025em}
+#bedOverviewScope {color:var(--bed-quiet); margin:8px 0 0; font-size:clamp(13px,1.1vw,18px)}
+.bed-overview-actions {display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:100%}
+.bed-overview-actions label {color:var(--bed-quiet)}
+#bedOverview .bed-overview-actions :is(select,a,button) {
+  min-height:38px; max-width:100%; padding:8px 11px; color:var(--bed-text);
+  border:1px solid #36556b; border-radius:7px; background:#162f44; text-decoration:none;
+}
+#bedOverview .bed-overview-actions select {max-width:min(245px,55vw); color-scheme:dark}
+#bedOverview .bed-overview-actions :is(a,button):hover {background:#234962}
+#bedOverview #bedOverviewReturn {color:#092b23; background:#78e0be; border-color:#78e0be; font-weight:650}
+.bed-overview-metrics {
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:clamp(8px,1.2vw,20px); margin:0;
+}
+.bed-overview-metrics>div {
+  min-width:0; padding:clamp(12px,1.5vw,26px); border:1px solid var(--bed-line); border-radius:11px;
+  box-shadow:inset 0 2px 0 var(--bed-color,#406a86);
+  background:linear-gradient(155deg,#153246 0%,var(--bed-surface) 90%);
+}
+.bed-overview-metrics dt {color:var(--bed-quiet); font-size:clamp(12px,1.1vw,18px)}
+.bed-overview-metrics dd {
+  margin:5px 0 0; color:var(--bed-color,var(--bed-text)); font-size:clamp(28px,3.8vw,70px);
+  font-weight:700; line-height:1.1; font-variant-numeric:tabular-nums;
+}
+.bed-overview-occupied {--bed-color:var(--bed-occupied)}
+.bed-overview-pending {--bed-color:var(--bed-pending)}
+.bed-overview-vacant {--bed-color:var(--bed-vacant)}
+.bed-overview-panels {flex:1; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.65fr); gap:clamp(12px,1.4vw,24px)}
+#bedOverview .bed-overview-panel {
+  display:flex; flex-direction:column; min-width:0; margin:0; padding:clamp(14px,1.6vw,28px);
+  border:1px solid var(--bed-line); border-radius:12px; background:var(--bed-surface);
+}
+#bedOverview .bed-overview-panel h2 {margin:0; color:var(--bed-text); font-size:clamp(17px,1.5vw,26px)}
+.bed-overview-chart {position:relative; flex:1; min-height:clamp(235px,38vh,410px); width:100%; overflow:hidden; isolation:isolate}
+.bed-overview-canvas {position:absolute; inset:0}
+#bedOverview .bed-overview-chart canvas {background:transparent; border:0}
+.bed-overview-gauge {position:absolute; inset:0; display:grid; place-content:center; gap:5px; text-align:center; pointer-events:none}
+.bed-overview-gauge strong {font-size:clamp(27px,3.3vw,57px); font-variant-numeric:tabular-nums}
+.bed-overview-gauge span,.bed-overview-legend,.bed-overview-details>summary {color:var(--bed-quiet)}
+.bed-overview-legend {list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; justify-content:center; gap:12px}
+.bed-overview-legend li::before {content:''; display:inline-block; width:9px; height:9px; margin-right:6px; border-radius:2px; background:var(--bed-color)}
+.bed-overview-details {margin:4px 0 0}
+.bed-overview-table {overflow-x:auto}
+.bed-overview-table table {min-width:340px; font-variant-numeric:tabular-nums}
+#bedOverview .bed-overview-table :is(th,td) {border-color:var(--bed-line); color:var(--bed-text)}
+.bed-overview-footer {display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; color:var(--bed-quiet)}
+.bed-overview-footer p,#bedOverviewFullscreenStatus,#bedOverviewChartStatus {margin:0}
+@media(max-width:850px) {
+  .bed-overview-panels {grid-template-columns:minmax(0,1fr)}
+  .bed-overview-chart {flex:auto; height:285px}
+}
+@media(max-width:560px) { .bed-overview-metrics {grid-template-columns:repeat(2,minmax(0,1fr))} }

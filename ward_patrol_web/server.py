@@ -238,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'error': str(exc)}, status=400)
             return
         pages = {'/model3d':'model3d.html','/beds':'beds.html','/planner':'planner.html','/':'editor.html','/editor':'editor.html','/monitor':'index.html'}
-        if url.path in pages or url.path in ('/model3d.js','/vendor/three.module.js','/vendor/OrbitControls.js','/beds.js','/beds.css','/bed-map.js','/planner.js','/planner.css','/astar-demo.js','/editor.js', '/ward3d.js', '/ward3d-renderer.js', '/furnishing.js', '/zhongyi-floorplan.js', '/ward-map-scene.js', '/zhongyi-dispatch-camera.js', '/elevators.js', '/ward-shaft-editor.js', '/console.css', '/workbench.js', '/workbench.css', '/vitals.js','/incidents.js'):
+        if url.path in pages or url.path in ('/model3d.js','/vendor/three.module.js','/vendor/OrbitControls.js','/vendor/echarts-6.0.0.min.js','/bed-overview.js','/bed-overview.css','/beds.js','/beds.css','/bed-map.js','/planner.js','/planner.css','/astar-demo.js','/editor.js', '/ward3d.js', '/ward3d-renderer.js', '/furnishing.js', '/zhongyi-floorplan.js', '/ward-map-scene.js', '/zhongyi-dispatch-camera.js', '/elevators.js', '/ward-shaft-editor.js', '/console.css', '/workbench.js', '/workbench.css', '/vitals.js','/incidents.js'):
             name = pages.get(url.path,url.path[1:])
             mime = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}[Path(name).suffix] + '; charset=utf-8'
             self.reply(Path(__file__).with_name('static').joinpath(name).read_bytes(), mime)
