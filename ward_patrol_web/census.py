@@ -43,7 +43,7 @@ class BedCensus:
         self.samples = {}
         for path in sorted((workspace.root / 'runs').glob('*/events.jsonl'), key=lambda file: file.stat().st_mtime):
             patrols = {}
-            with path.open(encoding='utf-8') as stream:
+            with path.open('rb') as stream:
                 for line in stream:
                     try:
                         event = json.loads(line)

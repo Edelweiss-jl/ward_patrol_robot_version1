@@ -119,7 +119,7 @@ class MqttBus:
 
     def close(self):
         try:
-            self.client.loop_stop()
             self.client.disconnect()
+            self.client.loop_stop()
         except Exception:
             pass

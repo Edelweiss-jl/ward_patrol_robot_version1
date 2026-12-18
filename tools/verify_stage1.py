@@ -80,12 +80,12 @@ def main():
         assert len(cli_sequences)==2 and all(events==sequence for events in cli_sequences.values()),cli_sequences
         handle=(output/'web.log').open('w',encoding='utf-8')
         handles.append(handle)
-        processes.append(subprocess.Popen([sys.executable,'-u','-m','ward_patrol_web.server','--port','8011',
+        processes.append(subprocess.Popen([sys.executable,'-u','-m','ward_patrol_web.server','--engine','editable','--port','8011',
                                            '--workspace', str(web_workspace)],stdout=handle,stderr=handle))
         time.sleep(3)
         def get(path):
             return urllib.request.urlopen('http://127.0.0.1:8011'+path,timeout=5)
-        for path in ('/','/api/layout','/api/state','/api/csv/events'):
+        for path in ('/','/api/maps/current','/api/state','/api/csv/events'):
             with get(path) as response:
                 assert response.status==200
                 response.read()

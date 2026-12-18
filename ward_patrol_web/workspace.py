@@ -4,32 +4,24 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
 import math
+from .census import BedCensus, service_beds
 from pathlib import Path
 import re
 import threading
+import sqlite3
+from .incidents import Incidents
+from .replay import FrameIndex, last_frame
 from urllib.parse import urlparse, parse_qs
 from uuid import uuid4
 from ward_patrol.maps.geometry import MapStore, blank_map, copy_floor, validate, compile_floor, Planner, DEFAULT_MODELS, legacy_map
 from ward_patrol.maps.templates import hospital_templates
-from ward_patrol.map_extract import extract_plan
-from ward_patrol.map_extract.extract import plan_bounds
-from ward_patrol.map_extract.bim_export import export_ifc_bytes
-from ward_patrol.map_extract.vlm import extract_plan_vlm, VLMError
-from ward_patrol.detect.service import get_detect_service
-from ward_patrol.maps.elevators import elevator_action
 from ward_patrol.runtime.editable import normalize_patrol_fields, validate_models, validate_parking_assignments, validate_setup
 from ward_patrol.runtime.elevator import Ride, build_elevators, cross_floor_route
 from ward_patrol_web.run_visibility import visible_run_data
-from ward_patrol_web.census import BedCensus, service_beds
 
 
 TASK_NUMBER_TIMEZONE = timezone(timedelta(hours=8))
 TERMINAL_VISIT_STATES = {'completed', 'cancelled', 'expired'}
-
-
-def patrol_record_id(patrol_id):
-    """`PATROL-...-0001#2` 是同一份任务的第二轮执行，归属仍是 `PATROL-...-0001`。"""
-    return patrol_id.split('#', 1)[0] if isinstance(patrol_id, str) else patrol_id
 
 
 class TaskBedConflict(ValueError):
@@ -51,9 +43,8 @@ class Workspace:
         self.maps=MapStore(self.root/'maps')
         self.lock=threading.RLock()
         self.census = BedCensus(self)
-        # 运行日志尾部快照的缓存：key=路径，value=((mtime, size), 快照)
-        self._latest_snapshot_cache = {}
-        # 已删除任务编号、中断恢复快照的缓存，避免高频重复解析大文件
+        self.incidents = Incidents(self)
+        self.frames = FrameIndex()
         self._deleted_ids_cache = {}
         self._recovery_cache = {}
         legacy_templates = ('corridor', 'ring')
@@ -78,6 +69,35 @@ class Workspace:
             raise ValueError('地图版本不可用，请重新选择地图')
         return document
 
+    def check_beds(self, record, version=None):
+        if version is None:
+            version = max((m['version'] for m in self.maps.list() if m['id']==record['map_id']), default=0)
+        document = self.census_map(record['map_id'], version)
+        services = {obj['id']: obj.get('name') or obj['id'] for floor in document['floors']
+                    for obj in floor['objects'] if obj['kind']=='service'}
+        if set(record['beds']) - services.keys():
+            raise ValueError('地图已变化，请重新选择巡检点')
+        vacant = self.census.vacant_services(service_beds(document), record['beds'])
+        if vacant:
+            labels = dict(zip(record['beds'], record.get('bed_labels', record['beds'])))
+            raise VacantTaskBeds([dict(bed_id=key, label=labels.get(key, services[key])) for key in sorted(vacant)])
+
+    def rerun_task(self, data, runner):
+        with self.lock:
+            source = next((task for task in self.editor_tasks(data['map_id'], runner)
+                           if task['id']==data['id']), None)
+            if not source or source['status']!='published' or not source['completed'] or source.get('archived'):
+                raise ValueError('仅可重新执行已完成且未归档的任务')
+            if any(case.get('check_id') == source['id'] for case in self.incidents._read().values()):
+                raise ValueError('复检任务请从异常处理流程下发')
+            record = {k: source[k] for k in ('map_id','beds','bed_labels','count','period','task')}
+            record.update(request_id=data['request_id'], version=data['version'],
+                          notes='重新执行 ' + source.get('display_number',source['id']) + ' ' + source['notes'])
+            if getattr(runner, 'engine', None)=='zhongyi':
+                from .zhongyi_runtime import validate_patrol
+                validate_patrol(record)
+            return self.save_editor_task(record, runner)
+
     def _map_index(self, versions):
         return [dict(version, template=self._is_template(version)) for version in versions]
 
@@ -90,6 +110,10 @@ class Workspace:
         return self.maps.save(document)
 
     def export_ifc(self, data):
+        try:
+            from ward_patrol.map_extract.bim_export import export_ifc_bytes
+        except ImportError as exc:
+            raise ValueError('请安装 requirements_bim.txt 和 requirements_plan_extract.txt 中的依赖') from exc
         document = data.get('map')
         if not isinstance(document, dict):
             raise ValueError('缺少地图数据')
@@ -158,11 +182,13 @@ class Workspace:
                 if any(old[key] != value for key, value in record.items()):
                     raise ValueError('此保存请求已用于另一份任务内容')
                 return old
-            version = data.get('map_version')
-            locations = service_beds(self.census_map(map_id, version)) if version is not None else self._task_bed_locations(map_id)
-            vacant = self._vacant_task_beds(record, locations)
-            if vacant:
-                raise VacantTaskBeds(vacant)
+            version = data.get('version', data.get('map_version'))
+            if version is not None:
+                self.check_beds(record, version)
+            elif getattr(runner, 'census', self.census) is not None:
+                vacant = self._vacant_task_beds(record, self._task_bed_locations(map_id))
+                if vacant:
+                    raise VacantTaskBeds(vacant)
             state = runner.snapshot() if runner is not None else {}
             self._reconcile_task_publications(records, state)
             self._check_unfinished_bed_conflicts(record, records, state)
@@ -239,7 +265,7 @@ class Workspace:
             if task['status'] == 'published':
                 run_id = task.get('run_id')
                 if run_id not in run_groups:
-                    run_groups[run_id] = groups(self._latest_task_snapshot(run_id))
+                    run_groups[run_id] = groups(self._recovery_snapshot(run_id))
                 visits = run_groups[run_id].get(task['id'], [])
                 statuses.extend(visit['status'] for visit in visits)
             if statuses:
@@ -274,61 +300,14 @@ class Workspace:
         folder = self.root/'runs'/run_id
         final = folder/'snapshot.json'
         if final.exists():
-            # 收尾快照同样会被反复读取（任务对账、床位占用），一并按指纹缓存
-            stamp = ('final',) + tuple(self._file_stamp(final))
-            cached = self._latest_snapshot_cache.get(final)
-            if cached and cached[0] == stamp:
-                return cached[1]
             try:
-                snapshot = json.loads(final.read_text(encoding='utf-8'))
-            except (json.JSONDecodeError, OSError):
+                return json.loads(final.read_text(encoding='utf-8'))
+            except json.JSONDecodeError:
                 pass
-            else:
-                self._latest_snapshot_cache[final] = (stamp, snapshot)
-                return snapshot
-        path = folder/'snapshots.jsonl'
-        try:
-            stamp = (path.stat().st_mtime_ns, path.stat().st_size)
-        except OSError:
-            return {}
-        # 这里以前每次都把整份 snapshots.jsonl 读完再取最后一行。一次几分钟的
-        # 巡查就能写出一百多兆，而它每 30 个仿真步被调用一次——服务会直接卡死
-        # 在"读日志"上（网页状态接口超时、车看起来不动）。改成只从文件尾部读，
-        # 并按 (mtime, size) 缓存结果。
-        cached = self._latest_snapshot_cache.get(path)
-        if cached and cached[0] == stamp:
-            return cached[1]
-        snapshot = self._tail_json_line(path)
-        self._latest_snapshot_cache[path] = (stamp, snapshot)
-        return snapshot
-
-    @staticmethod
-    def _tail_json_line(path, block=65536):
-        """从文件末尾往前读，取最后一条完整的 JSON 行。"""
-        try:
-            with path.open('rb') as file:
-                file.seek(0, 2)
-                size = file.tell()
-                window = min(size, block)
-                while True:
-                    file.seek(size - window)
-                    chunk = file.read(window)
-                    lines = [line for line in chunk.splitlines() if line.strip()]
-                    if len(lines) > 1 or window >= size:
-                        for line in reversed(lines):
-                            try:
-                                return json.loads(line)
-                            except (json.JSONDecodeError, UnicodeDecodeError):
-                                continue
-                        return {}
-                    window = min(size, window * 2)
-        except OSError:
-            return {}
+        return last_frame(folder/'snapshots.jsonl')
 
     def _reconcile_task_publications(self, records, state):
         active_id = state.get('run_id')
-        if not active_id:
-            return
         pending = {}
         for task in records.values():
             if task['status'] == 'publishing':
@@ -344,7 +323,12 @@ class Workspace:
                        if event['event'] in ('command_applied', 'command_rejected')}
             for task in tasks:
                 event = results.get(task['command_id'])
-                if event and event['event'] == 'command_applied':
+                committed = False
+                if not event and run_id != active_id:
+                    recovered = self._recovery_snapshot(run_id)
+                    committed = any(spec.get('patrol_id') == self._execution_id(task)
+                                    for spec in recovered.get('task_specs',{}).values())
+                if committed or event and event['event'] == 'command_applied':
                     task['status'] = 'published'
                     changed = True
                 elif event or run_id != active_id:
@@ -369,53 +353,58 @@ class Workspace:
             retained = dict(task.get('retained_visit_states', {}))
             specs = snapshot.get('task_specs', {})
             visits = [visit for visit in snapshot.get('tasks', [])
-                      if patrol_record_id(specs.get(visit['task_id'], {}).get('patrol_id')) == task['id']]
+                      if specs.get(visit['task_id'], {}).get('patrol_id') == self._execution_id(task)]
             available = [index for index in range(len(task['beds'])*task['count']) if str(index) not in retained]
-            if (not visits or len(visits) != len(available)
-                    or all(visit['status'] in TERMINAL_VISIT_STATES for visit in visits)):
+            if len(visits)==len(available) and all(v['status'] in TERMINAL_VISIT_STATES for v in visits):
+                continue
+            if not visits and not (self.root/'runs'/run_id/'map.json').is_file():
                 continue
             for index, visit in zip(available,visits):
                 actual = specs[visit['task_id']].get('visit_index',index)
                 if visit['status'] in ('completed','cancelled','expired'):
                     retained[str(actual)] = visit['status']
+            task.setdefault('previous_runs',[]).append(run_id)
             task.update(status='queued', retained_visit_states=retained, resumed_from=run_id)
             task.pop('error', None)
             changed = True
         return changed
 
-    def _recovery_snapshot(self, run_id):
-        if not isinstance(run_id, str) or not re.fullmatch('[a-f0-9]{32}', run_id):
-            return {}
-        folder = self.root/'runs'/run_id
-        # 任务对账每 30 个仿真步就会跑一次，这里以前每次都重新读旧运行的日志。
-        # 一次几分钟的巡查能写出上 GB 的 snapshots.jsonl，于是整台服务都卡在
-        # 这里；旧运行的文件不会再变，按四个文件的 (mtime, size) 指纹缓存即可。
-        stamp = tuple(self._file_stamp(folder/name)
-                      for name in ('snapshot.json', 'snapshots.jsonl', 'events.jsonl', 'commands.jsonl'))
-        cached = self._recovery_cache.get(run_id)
-        if cached and cached[0] == stamp:
-            return cached[1]
-        snapshot = self._recovery_snapshot_uncached(folder)
-        self._recovery_cache[run_id] = (stamp, snapshot)
-        return snapshot
-
     @staticmethod
     def _file_stamp(path):
         try:
             info = path.stat()
-        except OSError:
+        except FileNotFoundError:
             return None
-        return (info.st_mtime_ns, info.st_size)
+        return info.st_mtime_ns, info.st_size
+
+    def _recovery_snapshot(self, run_id):
+        if not isinstance(run_id, str) or not re.fullmatch('[a-f0-9]{32}', run_id):
+            return {}
+        folder = self.root/'runs'/run_id
+        # Both engines persist JSON frames. Native jobs can also commit to SQLite first.
+        files = ('snapshot.json', 'snapshots.jsonl', 'events.jsonl', 'commands.jsonl',
+                 'zhongyi.sqlite3', 'zhongyi.sqlite3-wal')
+        stamp = tuple(self._file_stamp(folder/name) for name in files)
+        cached = self._recovery_cache.get(run_id)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        snapshot = self._recovery_snapshot_uncached(folder)
+        result = {key: snapshot[key] for key in ('tasks', 'task_specs') if key in snapshot}
+        self._recovery_cache[run_id] = stamp, result
+        return result
 
     def _recovery_snapshot_uncached(self, folder):
         # A final snapshot is authoritative. After interruption, complete the last snapshot from the event log.
-        snapshot = self._latest_task_snapshot(folder.name)
         if (folder/'snapshot.json').is_file():
-            return snapshot
+            try:
+                return json.loads((folder/'snapshot.json').read_text(encoding='utf-8'))
+            except (ValueError,UnicodeError):
+                pass
+        snapshot = self._latest_task_snapshot(folder.name)
         visits = {visit['task_id']:dict(visit) for visit in snapshot.get('tasks', [])}
         specs = {key:dict(value) for key,value in snapshot.get('task_specs', {}).items()}
         last_event_id = snapshot.get('events', [{}])[-1].get('event_id',0) if snapshot.get('events') else 0
-        statuses = {'task_completed':'completed','task_cancelled':'cancelled'}
+        statuses = {'task_completed':'completed','task_cancelled':'cancelled','task_expired':'expired'}
         commands = {entry['command']['command_id']:entry['command']
                     for entry in self._read_json_lines(folder/'commands.jsonl')
                     if entry['command'].get('action')=='retry_task'}
@@ -435,7 +424,26 @@ class Workspace:
                 retry_id = commands[event['command_id']]['task_id']
                 if retry_id in visits and visits[retry_id]['status']!='completed':
                     visits[retry_id]['status'] = 'pending'
+        # Native jobs commit before JSON frames and events. Recover even that gap.
+        database = folder/'zhongyi.sqlite3'
+        if database.is_file():
+            conn = sqlite3.connect(database.resolve().as_uri()+'?mode=ro',uri=True)
+            try:
+                for job,request,bed,status in conn.execute(
+                        'SELECT id,request_id,destination,status FROM robot_jobs ORDER BY id'):
+                    patrol,_,index = request.rpartition(':')
+                    if patrol and index.isdigit():
+                        visits[str(job)] = dict(task_id=str(job),bed_id=bed,status=status)
+                        specs[str(job)] = dict(patrol_id=patrol,visit_index=int(index))
+            finally:
+                conn.close()
         return dict(tasks=list(visits.values()),task_specs=specs)
+
+    @staticmethod
+    def _execution_id(task):
+        if task.get('rerun_count'):
+            return f"{task['id']}#{task['rerun_count']}"
+        return task['id']
 
     def editor_tasks(self, map_id, runner, map_version=None):
         with self.lock:
@@ -452,9 +460,10 @@ class Workspace:
                 if task['map_id'] != map_id or task['status'] == 'deleted':
                     continue
                 statuses = visit_states.get(task['id'], [])
+                if task.get('archived'):
+                    statuses = task.get('archive_states',statuses)
                 vacant = self._vacant_task_beds(task, locations) if task['status'] in ('queued', 'saved') else []
-                results.append(dict(task, completed=bool(statuses) and all(status == 'completed' for status in statuses),
-                                    vacant_beds=vacant,
+                results.append(dict(task, vacant_beds=vacant, completed=len(statuses)==len(task['beds'])*task['count'] and all(status == 'completed' for status in statuses),
                                     visit_states=statuses, bed_conflicts=conflicts.get(task['id'], [])))
             return results
 
@@ -490,6 +499,8 @@ class Workspace:
                 raise ValueError('任务记录不存在，请刷新任务队列后重试')
             if task['map_id'] != data.get('map_id') or task.get('request_id') != data.get('request_id'):
                 raise ValueError('任务记录已变化，请刷新队列后重试')
+            if any(case.get('check_id') == task_id for case in self.incidents._read().values()):
+                raise ValueError('复检任务请从异常处理流程下发')
             if task.get('archived'):
                 raise ValueError('已归档的任务不能重新执行，请先在归档管理中恢复')
             # 当前巡查跑的是另一张地图：排进去也不可能被执行，直接说清楚。
@@ -532,6 +543,9 @@ class Workspace:
                 return {'deleted': False}
             if task['map_id'] != data['map_id'] or task.get('request_id') != data.get('request_id'):
                 raise ValueError('任务记录已变化，请刷新队列后重试')
+            if (permanent or not task.get('archived') and task['status']!='published') and any(
+                    c.get('check_id')==task_id and c['status']=='checking' for c in self.incidents._read().values()):
+                raise ValueError('请先完成复检确认或退回整改')
             if task.get('archived'):
                 if permanent:
                     return self._delete_published_task(records, task)
@@ -543,13 +557,14 @@ class Workspace:
                         and all(status in TERMINAL_VISIT_STATES for status in statuses)):
                     if permanent:
                         return self._delete_published_task(records, task)
+                    task['archive_states'] = statuses
                     task['archived'] = True
                     task['archived_at'] = datetime.now(timezone.utc).isoformat()
                     self._write_json(self.task_queue_path, records)
                     return {'deleted': True, 'archived': True}
             if task['status'] not in ('saved', 'queued'):
                 raise ValueError('任务尚未结束，无法删除')
-            if task.get('resumed_from'):
+            if task.get('resumed_from') or task.get('rerun_count'):
                 return self._delete_published_task(records, task)
             del records[task_id]
             self._write_json(self.task_queue_path, records)
@@ -557,7 +572,8 @@ class Workspace:
 
     def _delete_published_task(self, records, task):
         # The stable ID keeps task data filtered across all runs, including interrupted runs.
-        records[task['id']] = dict(id=task['id'], map_id=task['map_id'], status='deleted')
+        records[task['id']] = dict(id=task['id'], map_id=task['map_id'], status='deleted',
+                                   rerun_count=task.get('rerun_count', 0))
         self._write_json(self.task_queue_path, records)
         return {'deleted': True}
 
@@ -570,17 +586,17 @@ class Workspace:
         (mtime, size) 缓存一次解析结果即可。
         """
         with self.lock:
-            path = self.task_queue_path
-            try:
-                info = path.stat()
-                stamp = (info.st_mtime_ns, info.st_size)
-            except OSError:
+            stamp = self._file_stamp(self.task_queue_path)
+            if stamp is None:
                 return set()
             cached = self._deleted_ids_cache.get(map_id)
             if cached and cached[0] == stamp:
                 return cached[1]
-            deleted = {task['id'] for task in self._task_records().values()
-                       if task['map_id'] == map_id and task['status'] == 'deleted'}
+            deleted = set()
+            for task in self._task_records().values():
+                if task['map_id'] == map_id and task['status'] == 'deleted':
+                    deleted.add(task['id'])
+                    deleted.update(f"{task['id']}#{i}" for i in range(1, task.get('rerun_count', 0) + 1))
             self._deleted_ids_cache[map_id] = (stamp, deleted)
             return deleted
 
@@ -638,7 +654,8 @@ class Workspace:
             blocked = [item for task in tasks for item in conflicts.get(task['id'], [])]
             if blocked:
                 raise TaskBedConflict(blocked)
-            locations = self._task_bed_locations(state['map_id'], state.get('map_version'))
+            locations = (self._task_bed_locations(state['map_id'], state.get('map_version'))
+                         if state.get('census_enabled', True) else {})
             vacant = [item for task in tasks for item in self._vacant_task_beds(task, locations)]
             if vacant:
                 raise VacantTaskBeds(vacant)
@@ -656,7 +673,8 @@ class Workspace:
             if not ready:
                 return
             _, _, _, conflicts = self._task_bed_occupancy(state['map_id'], records, state)
-            locations = self._task_bed_locations(state['map_id'], state.get('map_version'))
+            locations = (self._task_bed_locations(state['map_id'], state.get('map_version'))
+                         if state.get('census_enabled', True) else {})
             for task in ready:
                 if task['id'] not in conflicts and not self._vacant_task_beds(task, locations):
                     self._submit_editor_tasks(records, [task], state['run_id'], submit)
@@ -675,7 +693,7 @@ class Workspace:
             # 重新执行过的任务在同一轮巡查里已经有了同编号的一轮，第二轮的
             # patrol_id 加上 #n 区分代号，任务编号和床位清单保持不变。
             if task.get('rerun_count'):
-                entry['patrol_id'] = '%s#%d' % (task['id'], int(task['rerun_count']))
+                entry['patrol_id'] = self._execution_id(task)
             payload.append(entry)
         submit(dict(action='publish_patrols', run_id=run_id, command_id=command_id, records=payload))
 
@@ -706,24 +724,40 @@ class Workspace:
     def _read_json_lines(path):
         if not path.exists():
             return []
-        with path.open(encoding='utf-8') as file:
+        with path.open('rb') as file:
             result = []
             for line in file:
                 try:
                     result.append(json.loads(line))
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError,UnicodeError):
                     continue
             return result
 
-    def read_run(self, identity):
+    def read_run(self, identity, start=None, count=32):
         if not re.fullmatch('[a-f0-9]{32}',identity):
             raise ValueError('运行 ID 无效')
         folder=self.root/'runs'/identity
         document = json.loads((folder/'map.json').read_text(encoding='utf-8'))
-        snapshots, events = visible_run_data(self._read_json_lines(folder/'snapshots.jsonl'),
-                                             self._read_json_lines(folder/'events.jsonl'),
-                                             self._deleted_patrol_ids(document.get('id') or document.get('map_id')))
-        return dict(map=document, snapshots=snapshots, events=events,
+        if start is None:
+            rows = self._read_json_lines(folder/'snapshots.jsonl')
+            total = len(rows)
+        else:
+            if start < 0 or not 1 <= count <= 100:
+                raise ValueError('回放起点或页大小无效')
+            rows,total = self.frames.page(folder/'snapshots.jsonl',start,count)
+            for row in rows:
+                row.pop('events',None)
+        deleted = self._deleted_patrol_ids(document.get('id') or document.get('map_id'))
+        events = self._read_json_lines(folder/'events.jsonl') if not start or deleted else []
+        # Early frames may predate the event associating a visit with its patrol.
+        if deleted and start is not None:
+            rows.append(self._latest_task_snapshot(identity))
+        snapshots, events = visible_run_data(rows,events,deleted)
+        if deleted and start is not None:
+            snapshots.pop()
+        if start:
+            return dict(snapshots=snapshots,total=total,start=start)
+        return dict(map=document, snapshots=snapshots, events=events, total=total,start=start or 0,
                     input=json.loads((folder/'input.json').read_text(encoding='utf-8')))
 
     def get(self, path):
@@ -750,10 +784,10 @@ class Workspace:
                 except (OSError,ValueError):
                     continue
             return sorted(records,key=lambda record:record['created_at'],reverse=True)
-        if url.path=='/api/runs':
-            return [p.parent.name for p in (self.root/'runs').glob('*/map.json')]
         if url.path=='/api/replay':
-            return self.read_run(parse_qs(url.query).get('run_id',[''])[0])
+            query = parse_qs(url.query)
+            return self.read_run(query.get('run_id',[''])[0],int(query.get('start',[0])[0]),
+                                 int(query.get('count',[32])[0]))
         return None
 
     @staticmethod
@@ -779,17 +813,20 @@ class Workspace:
         planner = Planner(floor, model)
         return planner.trace_route(start, (service['x'], service['y'])) | dict(rectangles=planner.rectangles)
 
-    def post(self, path, data):
+    def post(self, path, data, engine='editable'):
         if path=='/api/maps/astar-trace':
             return self.astar_trace(data)
         if path=='/api/maps/manage':
             return self.maps.manage_versions(data.get('action'), data.get('versions'))
-        if path=='/api/maps/elevators':
-            models = data.get('models',DEFAULT_MODELS)
-            validate_models(models)
-            return elevator_action(data,models)
         if path=='/api/maps/blank':
             return blank_map(data.get('name','新病区'))
+        if path in ('/api/maps/plan-bounds', '/api/maps/extract-plan'):
+            try:
+                from ward_patrol.map_extract.extract import extract_plan, plan_bounds
+                from ward_patrol.map_extract.vlm import extract_plan_vlm, VLMError
+                from ward_patrol.detect.service import get_detect_service
+            except ImportError as exc:
+                raise ValueError('请安装 requirements_plan_extract.txt 中的依赖') from exc
         if path=='/api/maps/plan-bounds':
             try:
                 return plan_bounds(data.get('image',''), data.get('width_m'))
@@ -804,7 +841,7 @@ class Workspace:
                     document, stats = extract_plan_vlm(data.get('image',''),
                                                        data.get('name','云端视觉识别草案'),
                                                        width_m=data.get('width_m'))
-                    return dict(map=document, stats=stats, detect=service.available, source='vlm')
+                    return dict(map=document, stats=stats, detect=False, source='vlm')
                 except VLMError as exc:
                     fallback_note = f'云端视觉模型未成功（{exc}），已回退本地几何法。'
             detector = service.detector() if data.get('detect') else None
@@ -813,9 +850,7 @@ class Workspace:
             if fallback_note:
                 stats['source'] = 'local-fallback'
                 stats['note'] = fallback_note + stats.get('note', '')
-            return dict(map=document, stats=stats, detect=service.available, source=source)
-        if path=='/api/maps/export-ifc':
-            return self.export_ifc(data)
+            return dict(map=document, stats=stats, detect=detector is not None, source='local-fallback' if fallback_note else 'local')
         if path=='/api/maps/save':
             return self.save_map(data)
         if path=='/api/maps/rename':
@@ -839,6 +874,9 @@ class Workspace:
             if not check['valid']:
                 return dict(validation=check,results=[])
             validate_setup(document,data['models'],data['instances'])
+            if engine=='zhongyi':
+                from .zhongyi_runtime import preview_routes
+                return dict(validation=check, results=preview_routes(document,data['models'],data['instances']))
             models={m['id']:m for m in data['models']}
             floors={f['id']:f for f in document['floors']}
             lifts=build_elevators(floors,document.get('elevators'))
@@ -877,10 +915,7 @@ class Workspace:
         return None
 
     def setup(self, data):
-        # 地图解析结果现在是跨请求缓存共享的，运行时会往文档里写运行期字段，
-        # 所以这里必须给出一份独立副本，不能把缓存对象直接交出去。
-        document=next((deepcopy(m) for m in self.maps.list()
-                       if m['id']==data['map_id'] and m['version']==data['version']),None)
+        document=next((m for m in self.maps.list() if m['id']==data['map_id'] and m['version']==data['version']),None)
         if document is None:
             raise ValueError('地图版本不可用，请选择可用版本、恢复归档版本或保存新版本')
         validate_setup(document,data['models'],data['instances'])

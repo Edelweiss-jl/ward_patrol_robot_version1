@@ -2,15 +2,18 @@
 from copy import deepcopy
 from collections import OrderedDict
 from functools import lru_cache
-import hashlib
 import heapq
+import hashlib
 import json
 import math
+import operator
 import os
 from pathlib import Path
 import threading
 import uuid
+
 from ward_patrol.maps.elevators import catalog_errors, normalize_elevators
+from ward_patrol.maps.route_search import search
 
 KINDS = {'wall', 'door', 'bed', 'furniture', 'parking', 'service', 'elevator', 'waiting', 'exit', 'forbidden', 'one_way', 'single_lane'}
 DEFAULT_MODELS = [
@@ -129,6 +132,11 @@ def validate(document):
             if obj.get('kind') == 'bed' and 'patient' in obj:
                 if obj.get('bed_status') != 'occupied' or not valid_patient_details(obj['patient']):
                     structure.append(f'{identity} 的入住患者资料无效')
+            if 'parking_charge' in obj or 'parking_rate' in obj:
+                rate = obj.get('parking_rate',20)
+                if (obj.get('kind')!='parking' or type(obj.get('parking_charge',True)) is not bool
+                        or type(rate) not in (int,float) or not 0 < rate <= 100):
+                    structure.append(f'{identity} 停车充电设置无效，速率须大于 0 且不超过 100')
             if 'charger' in obj:
                 charger = obj['charger']
                 if obj.get('kind') != 'parking' or not isinstance(charger, dict):
@@ -144,6 +152,9 @@ def validate(document):
                     if type(rate) not in (int, float) or not 0 < rate <= 100:
                         structure.append(f'{identity} 充电速率须大于 0 且不超过 100')
             if obj.get('kind') == 'door':
+                height = obj.get('door_height', 2.1)
+                if type(height) not in (float, int) or not 0 < height <= 5:
+                    structure.append(f'{identity} 门净高应大于 0 且不超过 5 米')
                 if not obj.get('wall_id'):
                     structure.append(f'{identity} 门必须引用墙')
                 room_number = obj.get('room_number', '')
@@ -231,25 +242,29 @@ def validate(document):
 
 
 def rectangles_overlap(first, second):
-    def corners(rectangle):
-        angle=math.radians(rectangle.get('rotation',0))
-        return [(rectangle['x']+x*math.cos(angle)-y*math.sin(angle),
-                 rectangle['y']+x*math.sin(angle)+y*math.cos(angle))
-                for x,y in ((-rectangle['width']/2,-rectangle['height']/2),
-                            (rectangle['width']/2,-rectangle['height']/2),
-                            (rectangle['width']/2,rectangle['height']/2),
-                            (-rectangle['width']/2,rectangle['height']/2))]
-    a,b=corners(first),corners(second)
-    for rectangle in (first,second):
-        for direction in (0,90):
-            angle=math.radians(rectangle.get('rotation',0)+direction)
-            axis=(math.cos(angle),math.sin(angle))
-            pa=[x*axis[0]+y*axis[1] for x,y in a]
-            pb=[x*axis[0]+y*axis[1] for x,y in b]
-            if min(max(pa),max(pb))-max(min(pa),min(pb))<=1e-7:
-                return False
-    return True
+    """Separating-axis test adapted from zhongyi services/floorplan.py."""
+    def rectangle(obj):
+        length, width = (obj["width"], obj["height"])
+        angle = math.radians(obj.get("rotation", 0))
+        horizontal = (math.cos(angle), math.sin(angle))
+        vertical = (-math.sin(angle), math.cos(angle))
+        corners = [
+            (obj["x"] + x * horizontal[0] + y * vertical[0],
+             obj["y"] + x * horizontal[1] + y * vertical[1])
+            for x, y in ((-length/2, -width/2), (length/2, -width/2),
+                         (length/2, width/2), (-length/2, width/2))
+        ]
+        return corners, (horizontal, vertical)
 
+    first_points, first_axes = rectangle(first)
+    second_points, second_axes = rectangle(second)
+    for x, y in (*first_axes, *second_axes):
+        first_projection = [px*x + py*y for px, py in first_points]
+        second_projection = [px*x + py*y for px, py in second_points]
+        if (max(first_projection) <= min(second_projection) + 1e-7
+                or max(second_projection) <= min(first_projection) + 1e-7):
+            return False
+    return True
 
 def local_point(point, rectangle):
     angle = math.radians(rectangle.get('rotation', 0))
@@ -324,29 +339,52 @@ def floor_contains(floor, x, y, radius=0.0, tolerance=0.0):
 
 def compile_floor(floor):
     rectangles = []
+    doors = {}
+    for item in floor['objects']:
+        if item['kind'] == 'door' and item.get('wall_id'):
+            doors.setdefault(item['wall_id'], []).append(item)
     for obj in floor['objects']:
-        if obj['kind'] not in ('wall', 'bed', 'furniture'):
-            continue
-        if obj['kind'] != 'wall':
+        if obj['kind'] == 'wall':
+            rectangles.extend(wall_solids(obj, doors.get(obj['id'], ())))
+        elif obj['kind'] in ('bed', 'furniture'):
             rectangles.append(deepcopy(obj))
-            continue
-        cuts = sorted((local_point((door['x'], door['y']), obj)[0]-door['width']/2,
-                       local_point((door['x'], door['y']), obj)[0]+door['width']/2)
-                      for door in floor['objects'] if door['kind'] == 'door' and door.get('wall_id') == obj['id'])
-        cursor = -obj['width']/2
-        angle = math.radians(obj.get('rotation', 0))
-        for lo, hi in cuts + [(obj['width']/2, obj['width']/2)]:
-            if lo > cursor + 1e-8:
-                rectangle = deepcopy(obj)
-                center = (cursor+lo)/2
-                rectangle.update(x=obj['x']+center*math.cos(angle), y=obj['y']+center*math.sin(angle), width=lo-cursor)
-                rectangles.append(rectangle)
-            cursor = max(cursor, hi)
     return rectangles
 
 
+def wall_solids(wall, doors):
+    """Split walls into solid intervals using zhongyi floorplan._wall_solids."""
+    length = wall['width']
+    openings = []
+    for door in doors:
+        center = local_point((door['x'], door['y']), wall)[0] + length/2
+        half = door['width']/2
+        openings.append((max(0, center-half), min(length, center+half)))
+    angle = math.radians(wall.get('rotation', 0))
+    start = 0
+    for low, high in [*sorted(openings), (length, length)]:
+        if low > start + 1e-8:
+            offset = (start + low - length)/2
+            solid = deepcopy(wall)
+            solid.update(width=low-start, x=wall['x']+math.cos(angle)*offset,
+                         y=wall['y']+math.sin(angle)*offset)
+            yield solid
+        start = max(start, high)
+
 def footprint(model):
     return math.hypot(model['width'], model['length'])/2 + model.get('margin', 0)
+
+
+def vehicle_height(model):
+    return (model.get('appearance') or {}).get('height', 1.1 if max(model['width'], model['length']) >= .8 else .48)
+
+
+def fits_opening(model, entry, shaft=None):
+    shaft = shaft or {}
+    diameter = 2 * footprint(model)
+    return ((not entry.get('models') or model['id'] in entry['models'])
+            and diameter < min(entry['width'], shaft.get('door_width', math.inf),
+                               shaft.get('width', math.inf), shaft.get('length', math.inf))
+            and vehicle_height(model) <= min(entry.get('door_height', 2.1), shaft.get('door_height', math.inf)))
 
 
 def charger_approach(point, radius):
@@ -389,6 +427,7 @@ class Planner:
         self.radius = footprint(model)
         self.rectangles = [*compile_floor(floor), *extra_rectangles]
         self.regions = [o for o in floor['objects'] if o['kind'] in ('forbidden', 'one_way') or o.get('models')]
+        self.rectangles.extend(o for o in floor['objects'] if o['kind']=='door' and not fits_opening(model, o))
         # Caches belong to this immutable floor/model/closure snapshot. Direction
         # is part of the key because one-way regions make edges asymmetric.
         self._edges = lru_cache(maxsize=16384)(self._grid_edge)
@@ -473,13 +512,63 @@ class Planner:
             self._routes.popitem(last=False)
         return result
 
+    def _route(self, start, goal):
+        if not self.free(start):
+            return dict(path=[], reason='起点与障碍、禁行区或车型限制冲突')
+        if not self.free(goal):
+            return dict(path=[], reason='服务点与障碍、禁行区或车型限制冲突')
+        if self.segment(start, goal):
+            return dict(path=[list(start), list(goal)], reason='可达')
+        grid = self.resolution
+        seed = tuple(round(v/grid) for v in start)
+        def world(node):
+            return node[0]*grid, node[1]*grid
+
+        starts = []
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                node = seed[0]+dx, seed[1]+dy
+                if self.segment(start, world(node)):
+                    starts.append((node, math.dist(start, world(node))))
+
+        def estimate(node):
+            return math.dist(world(node), goal)
+
+        def is_goal(node):
+            return estimate(node) <= grid*2 and self.segment(world(node), goal)
+
+        def neighbors(node):
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                nxt = node[0]+dx, node[1]+dy
+                if self._edges(node, nxt):
+                    yield nxt, grid*math.hypot(dx, dy), world(nxt)
+
+        result = search(starts, is_goal, neighbors, estimate, operator.add)
+        if result is not None:
+            origin, _, bends = result
+            path = [list(start), world(origin), *bends, list(goal)]
+            simplified, index = [path[0]], 0
+            while index < len(path)-1:
+                end = len(path)-1
+                while end > index+1 and not self.segment(path[index], path[end]):
+                    end -= 1
+                simplified.append(path[end])
+                index = end
+            return dict(path=simplified, reason='可达')
+        narrow = [o['id'] for o in self.floor['objects'] if o['kind']=='door' and o['width'] < self.radius*2]
+        reason = f'无可达路线；车型保守通行直径 {self.radius*2:.2f} m'
+        if narrow:
+            reason += '；不足宽度门洞 ' + ', '.join(narrow)
+        return dict(path=[], reason=reason+'；同时检查禁行、单向及型号限制')
+
+
     def trace_route(self, start, goal, *, limit=6000):
         """Record changes to the frontier for each node expanded by the grid search."""
         trace = dict(resolution=self.resolution, initial=[], steps=[])
-        result = self._route(start, goal, trace=trace, limit=limit)
+        result = self._trace_search(start, goal, trace=trace, limit=limit)
         return trace | result
 
-    def _route(self, start, goal, *, trace=None, limit=None):
+    def _trace_search(self, start, goal, *, trace=None, limit=None):
         if not self.free(start):
             return dict(path=[], reason='起点与障碍、禁行区或车型限制冲突')
         if not self.free(goal):
@@ -630,7 +719,12 @@ class MapStore:
                     json.dump(result,stream,ensure_ascii=False,indent=2)
                     stream.flush()
                     os.fsync(stream.fileno())
-                os.link(temporary,path)
+                # Windows rename rejects an existing destination and also works
+                # on volumes where hard links are unavailable.
+                if os.name == 'nt':
+                    temporary.rename(path)
+                else:
+                    os.link(temporary, path)
             except FileExistsError as exc:
                 raise ValueError('其他进程已保存该版本，请重试保存') from exc
             finally:

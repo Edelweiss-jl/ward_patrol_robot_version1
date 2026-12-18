@@ -19,6 +19,8 @@ assert.strictEqual(facts(map,{...config,instances:[...config.instances,{...confi
 assert.strictEqual(facts(map,{...config,instances:[{...config.instances[0],floor_id:'other'}]}).fleetReady,false);
 assert.strictEqual(facts(map,{...config,instances:[{...config.instances[0],model_id:'unknown'}]}).fleetReady,false);
 assert.strictEqual(facts(map,{...config,instances:[...config.instances,{id:'off',enabled:false}]}).fleetReady,true);
+const mixed=facts(map,config,{...snapshot,tasks:['pending','queued','assigned','blocked','completed'].map(status=>({status}))});
+assert.deepStrictEqual([mixed.waiting,mixed.active,mixed.blocked,mixed.completed],[2,1,1,1]);
 const active=facts(map,config,{...snapshot,started:true,tasks:[{status:'assigned'},{status:'pending'},{status:'completed'}]});
 assert.strictEqual(context.workspaceSuggestion(active),'monitor');
 assert.strictEqual(active.active,1);assert.strictEqual(active.waiting,1);assert.strictEqual(active.completed,1);
@@ -51,10 +53,10 @@ assert.equal(archiveControls.mapManager.hidden,false);
 assert.equal(archiveControls.archivedTasks.hidden,true);
 assert.deepEqual(archiveLoads,['tasks','maps']);
 const editorSource=fs.readFileSync(path.join(__dirname,'../ward_patrol_web/static/editor.js'),'utf8');
-const mapControls=vm.createContext({assert});
+const mapControls=vm.createContext({assert,URLSearchParams});
 vm.runInContext(`
   const fields=new Map();
-  const $=id=>{if(!fields.has(id))fields.set(id,{options:[]});return fields.get(id);};
+  const $=id=>{if(!fields.has(id))fields.set(id,{options:[],classList:{toggle(){}}});return fields.get(id);};
   function options(id,entries){$(id).options=entries.map(([value,textContent])=>({value,textContent}));}
   const template={id:'corridor',version:1,name:'corridor',template:true};
   const versions=[template,{id:'corridor',version:2,name:'corridor',template:false},
@@ -68,12 +70,18 @@ vm.runInContext(`
   assert.deepEqual($('mapTemplateList').options.slice(1).map(option=>option.value),['corridor@1']);
   assert.deepEqual($('mapList').options.slice(1).map(option=>option.value),['corridor@14','corridor@2']);
   assert.equal($('mapList').value,'');
+  assert.equal($('overviewMapList').value,'');
+  assert.equal($('overviewBeds').href,'/beds');
+  assert.deepEqual($('overviewMapList').options.slice(1).map(option=>option.value),['corridor@14','corridor@2']);
+  assert.equal($('overviewMapList').options[0].textContent,'corridor · 模板');
   assert.equal($('useMapTemplate').disabled,false);
   assert.equal($('saveMap').textContent,'保存为地图');
   documentMap=versions[2];
   syncMapOption();
   assert.equal($('mapTemplateList').value,'');
   assert.equal($('mapList').value,'corridor@14');
+  assert.equal($('overviewMapList').value,'corridor@14');
+  assert.equal($('overviewBeds').href,'/beds?map_id=corridor&version=14');
   assert.equal($('useMapTemplate').disabled,true);
   assert.equal($('saveMap').textContent,'保存新版本');
   versions[2].display_name='test2';
@@ -110,7 +118,7 @@ vm.runInContext(`
 `,roomControls);
 const vitalsSource=fs.readFileSync(path.join(__dirname,'../ward_patrol_web/static/vitals.js'),'utf8');
 const furnishingSource=fs.readFileSync(path.join(__dirname,'../ward_patrol_web/static/furnishing.js'),'utf8');
-const tooltipContext=vm.createContext({assert});
+const tooltipContext=vm.createContext({assert, replay:null, hoveredBed:null, workbenchBed:()=>undefined});
 vm.runInContext(vitalsSource,tooltipContext);
 vm.runInContext(furnishingSource.slice(furnishingSource.indexOf('function refreshCanvasTooltip('),
   furnishingSource.indexOf("canvas.addEventListener('pointerleave'")),tooltipContext);
@@ -136,46 +144,33 @@ vm.runInContext(`
   assert.equal(modelControls.textContent,'血氧偏低');
 `,tooltipContext);
 const elevatorContext=vm.createContext({assert});
-vm.runInContext(furnishingSource.slice(furnishingSource.indexOf('function drawElevatorEntrances('),
-  furnishingSource.indexOf('function wallElevatorAt(')),elevatorContext);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../ward_patrol_web/static/ward-map-scene.js'),'utf8'),elevatorContext);
 vm.runInContext(`
-  const elevatorAccent='#a96a3a', selected=null, painted=[];
-  const ctx={save(){},restore(){this.shadowBlur=0;}};
-  const corners3=(object,height)=>[object.id,height];
-  const polygon=([id,height],color)=>painted.push({id,height,glowing:!!ctx.shadowBlur,color});
-  const objectHeight=wall=>wall.z;
-  const $=()=>({value:'0'});
-  let replay=null, matching=true;
-  const matchesCurrentMapRun=()=>matching;
-  const state={elevators:[{id:'E1',floor_id:'F1'},{id:'E2',floor_id:'F2'}]};
-  const first={id:'F1',objects:[{id:'wall',kind:'wall',z:1.5},
-    {id:'east-first',kind:'elevator',lift_id:'E1',wall_id:'wall',height:.2}]};
-  const second={id:'F2',objects:[{id:'east-second',kind:'elevator',lift_id:'E1'},
-    {id:'west-second',kind:'elevator',shaft_id:' E2 '}]};
-  const highlighted=()=>painted.splice(0).filter(entry=>entry.glowing).map(entry=>entry.id);
-
-  drawElevatorEntrances(first,true);
-  assert.equal(painted[0].height,1.5);
-  assert.notEqual(painted[0].color,elevatorAccent);
-  drawElevatorEntrances(second,true);
-  assert.deepEqual(highlighted(),['east-first','west-second']);
-
-  state.elevators[0]= {id:'E1',floor_id:null,destination_floor_id:'F2'};
-  drawElevatorEntrances(first,false);
-  drawElevatorEntrances(second,false);
-  assert.deepEqual(highlighted(),['west-second']);
-
-  state.elevators[0].floor_id='F2';
-  drawElevatorEntrances(first,false);
-  drawElevatorEntrances(second,false);
-  assert.deepEqual(highlighted(),['east-second','west-second']);
-
-  matching=false;
-  drawElevatorEntrances(second,false);
-  assert.deepEqual(highlighted(),[]);
-  replay={snapshots:[{elevators:[{id:'E1',floor_id:'F1'}]}]};
-  drawElevatorEntrances(first,true);
-  drawElevatorEntrances(second,true);
-  assert.deepEqual(highlighted(),['east-first']);
+  const shaft={length:2.2,width:2.4,x:4,y:4,door_side:'south',door_width:1.2};
+  const map={floors:['F1','F2','F3'].map(id=>({id,width:10,height:10,objects:[]})),
+    elevators:[{id:'east',name:'东梯',served_floors:['F1','F3'],shaft}]};
+  const lifts=[{id:'east',floor_id:'F3'},{id:'west',floor_id:null,destination_floor_id:'F2'}];
+  const dispatch=wardSceneDispatch(map,{elevators:lifts});
+  assert.equal(dispatch.lifts[0].stopped_floor,3);
+  assert.equal(dispatch.lifts[1].stopped_floor,undefined);
+  assert.equal(wardSceneDispatch(map,null).lifts.length,0);
+  const plans=wardSceneFloors(map);
+  assert.equal(plans[1].elevators[0].id,'east');
+  assert.equal(plans[1].elevators[0].stops.includes(2),false);
+  assert.equal(plans[2].elevators[0].stops.includes(3),true);
 `,elevatorContext);
-process.stdout.write('Workbench readiness, mode guards, bed inspections, and elevator highlights passed.');
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../ward_patrol_web/static/zhongyi-floorplan.js'),'utf8'),elevatorContext);
+vm.runInContext(`
+  const {beginOrbit,dragOrbit}=ZhongyiFloorplan;
+  const orbit=beginOrbit({pointerId:7,clientX:100,clientY:100},{yaw:-.4,tilt:.56});
+  assert.equal(dragOrbit(orbit,{pointerId:8,clientX:200,clientY:200}),null);
+  assert.equal(dragOrbit(orbit,{pointerId:7,clientX:102,clientY:101}),null);
+  assert.equal(orbit.dragged,false);
+  const moved=dragOrbit(orbit,{pointerId:7,clientX:150,clientY:120});
+  assert(Math.abs(moved.yaw-.05)<1e-9);
+  assert(Math.abs(moved.tilt-.62)<1e-9);
+  assert.equal(orbit.dragged,true);
+  assert.equal(dragOrbit(orbit,{pointerId:7,clientX:100,clientY:-200}).tilt,.25);
+  assert.equal(dragOrbit(orbit,{pointerId:7,clientX:100,clientY:400}).tilt,.92);
+`,elevatorContext);
+process.stdout.write('Workbench readiness, mode guards, bed inspections, shaft levels, and orbit gestures passed.');

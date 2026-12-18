@@ -11,17 +11,21 @@ const catalogItems = [
   {key:'bench',kind:'furniture',name:'候诊长椅',width:1.8,height:.65,color:'#85a5c4'},
   {key:'equipment',kind:'furniture',name:'医疗设备',width:.65,height:.65,color:'#a4bbc3'},
   {key:'sink',kind:'furniture',name:'洗手台',width:.8,height:.6,color:'#c7dce1'},
+  {key:'charger',kind:'parking',name:'共享充电桩',width:.8,height:.8,color:'#14826d'},
   {key:'parking',kind:'parking',name:'机器人停车位',width:.6,height:.6,color:'#7795b8'},
   {key:'service',kind:'service',name:'服务点',width:.25,height:.25,color:'#4baf84'},
-  {key:'elevator',kind:'elevator',name:'电梯入口',width:1.8,height:1.8,color:elevatorAccent},
-  {key:'waiting',kind:'waiting',name:'候梯点',width:.35,height:.35,color:'#c6ad64'},
-  {key:'exit',kind:'exit',name:'出梯区域',width:1.8,height:1.8,color:'#7eb2b6'},
   {key:'single_lane',kind:'single_lane',name:'单车窄通道',width:3,height:1.3,color:'#9aa9d8'}
 ];
 let buildMode='select', buildingGesture=null, catalogDrag=null, ghostObject=null, activeCard=null;
-const originalDraw=draw, originalPointerDown=canvas.onpointerdown;
+const originalPointerDown=canvas.onpointerdown;
 const originalPointerMove=canvas.onpointermove, originalPointerUp=canvas.onpointerup;
 
+function nextChargerNumber(level) {
+  const used=new Set(level.objects.map(o=>o.charger?.number.toUpperCase()));
+  let n=1;
+  while(used.has('C'+n)) n++;
+  return 'C'+n;
+}
 function symbol(context,item,width,height) {
   const w=width,h=height;
   context.fillStyle=item.color;context.strokeStyle='#385461';context.lineWidth=Math.max(1,Math.min(w,h)*.025);
@@ -52,7 +56,7 @@ function symbol(context,item,width,height) {
     context.strokeStyle='#80dcc7';context.beginPath();context.moveTo(-w*.25,-h*.08);context.lineTo(-w*.1,-h*.08);context.lineTo(0,-h*.22);context.lineTo(w*.1,h*.02);context.lineTo(w*.25,-h*.08);context.stroke();
   } else {
     context.fillStyle='#234650';context.font=`bold ${Math.max(11,Math.min(w,h)*.55)}px sans-serif`;context.textAlign='center';context.textBaseline='middle';
-    context.fillText({parking:'P',service:'＋',elevator:'↕',waiting:'•',exit:'↗',door:'门',wall:''}[item.key]||'',0,0);
+    context.fillText({charger:'⚡',parking:'P',service:'＋',elevator:'↕',waiting:'•',exit:'↗',door:'门',wall:''}[item.key]||'',0,0);
   }
 }
 const modelGuides = {
@@ -68,6 +72,7 @@ const modelGuides = {
   equipment:'放在床旁或设备区，避开床旁服务点。',
   sink:'沿墙或在洗手区布置，避开门洞及狭窄通道。',
   furniture:'用于表示实体家具。调整尺寸以匹配占地，车辆会绕开它。',
+  charger:'放在开阔区域，避开电梯口。可在属性里设置编号、充电速率。',
   parking:'放在开阔位置。可在对象属性中修改编号，每个停车点可分配一辆车。',
   service:'放在车辆能抵达的位置。创建巡查任务时，选它作为目标。',
   elevator:'在任一停靠层的墙体上放置入口，其余未定位的停靠层会自动生成入口和关联点。',
@@ -170,9 +175,9 @@ let selectionFloor = null;
 let groupPlacement = null;
 let snapHint = null;
 let wallReportCache = null;
-let buildingOverview = false;
+let buildingOverview=false, buildingExpanded=false;
 let hoveredLevel = null;
-let overviewTargets = [];
+let overviewScene;
 let wallPress = null;
 let wallDoorTarget = null;
 
@@ -275,14 +280,14 @@ function footprintCorners(object) {
 function selectObjectsInBox(start,end) {
   const low=start.map((value,axis)=>Math.min(value,end[axis]));
   const high=start.map((value,axis)=>Math.max(value,end[axis]));
-  groupSelection=new Set(floor().objects.filter(object=>!isOuterWall(object,floor()) &&
+  groupSelection=new Set(floor().objects.filter(object=>!isOuterWall(object,floor()) && !shaftMarker(object) &&
     footprintCorners(object).every(point=>point.every((value,axis)=>value>=low[axis]&&value<=high[axis])))
     .map(object=>object.id));
   selected=null;
   notice(groupSelection.size?'已框选 '+groupSelection.size+' 个物件。点「复制所选」后在画布预览并落位。':'未框住完整物件，请重新框选。');
 }
 function collectCopyGroup(level,selection) {
-  const objects=level.objects;
+  const objects=level.objects.filter(item=>!shaftMarker(item));
   const included=new Set(selection);
   const references=['wall_id','bed_id','waiting_id','exit_id','elevator_id'];
   let size;
@@ -310,6 +315,7 @@ function collectCopyGroup(level,selection) {
     // A pasted entrance belongs to a new room on the same floor.
     if (copy.kind==='door') delete copy.room_number;
     if (copy.kind==='parking') delete copy.parking_number;
+    if (copy.charger) copy.charger.number=nextChargerNumber(floor());
     for (const key of references) {
       if (!copy[key]) continue;
       if (idMap.has(copy[key])) copy[key]=idMap.get(copy[key]);
@@ -373,7 +379,6 @@ async function pasteGroup(position) {
   const candidate=clone(documentMap);
   const level=candidate.floors.find(level=>level.id===target.id);
   level.objects.push(...copies);
-  for(const entry of copies.filter(item=>item.kind==='elevator')) attachLiftLanding(candidate,level.id,entry.id);
   placement.pending=true;
   try {
     const geometry=await api('/api/maps/compile',candidate);
@@ -415,6 +420,7 @@ function setBuildMode(mode) {
   if (mode!=='paste') groupPlacement=null;
   $('tool').value='select';
   $('boxSelect').classList.toggle('active',mode==='box');
+  $('measureMap').setAttribute('aria-pressed',String(mode==='measure'));
   $('panCamera').setAttribute('aria-pressed',String(mode==='pan'));
   $('panCamera').textContent = mode==='pan' ? '结束移动' : '移动画布';
   updateViewportHelp();
@@ -425,7 +431,8 @@ function setBuildMode(mode) {
 action('drawFloor',()=>{setBuildMode('floor');notice('按住并拖出一个矩形，松开后创建楼层范围和四周墙体');});
 action('drawRoom',()=>{setBuildMode('room');draw();notice('左键拖框确定病房大小，松手生成闭合墙体。点墙上的位置可选是否开门。');});
 action('drawWall',()=>{setBuildMode('wall');notice('在画布按住拖动，创建任意方向的隔墙');});
-action('selectObject',()=>setBuildMode('select'));
+action('selectObject',()=>{setBuildMode('select');draw();});
+action('measureMap',()=>{setBuildMode(buildMode==='measure'?'select':'measure');draw();});
 action('panCamera',()=>{
   if (!documentMap || buildingOverview || cameraDrag || dragging || buildingGesture || catalogDrag) return;
   setBuildMode(buildMode==='pan'?'select':'pan');
@@ -446,16 +453,6 @@ function nearestWall(pos,useLongAxis=false) {
   return candidate;
 }
 function placeItem(item,pos) {
-  if (item.kind==='elevator') {
-    const attached=nearestWall(pos,true);
-    if (!attached) {notice('请把电梯入口放到墙上。');return;}
-    const bounds=canvas.getBoundingClientRect();
-    const [x,y]=point(...pos);
-    showWallDoorPrompt({wall:attached.wall,position:pos,
-      x:bounds.left+x*bounds.width/canvas.width,y:bounds.top+y*bounds.height/canvas.height},'elevator');
-    draw();
-    return;
-  }
   let attached=null;
   if(item.kind==='door') {
     attached=nearestWall(pos);
@@ -464,6 +461,7 @@ function placeItem(item,pos) {
   }
   checkpoint();
   const object={id:uid(),kind:item.kind,asset:item.key,name:item.name,x:snap(pos[0]),y:snap(pos[1]),width:item.width,height:item.height,rotation:0};
+  if(item.key==='charger') object.charger={number:nextChargerNumber(floor()),rate:20};
   if(attached){const {wall}=attached,angle=wall.rotation*Math.PI/180;const offset=Math.max(-wall.width/2+item.width/2,Math.min(wall.width/2-item.width/2,snap(attached.along)));Object.assign(object,{wall_id:wall.id,x:wall.x+offset*Math.cos(angle),y:wall.y+offset*Math.sin(angle),rotation:wall.rotation,height:wall.height});}
   floor().objects.push(object);
   if (item.kind==='bed') {
@@ -573,43 +571,14 @@ function doorOnWall(wall,position,width) {
     width,height:thickness,rotation},offset,angle,length,thickness};
 }
 function clearWallDoorTarget() {
-  wallDoorTarget = null;
-  $('wallDoorTools').hidden = true;
-  $('wallDoorError').textContent = '';
-  $('addWallDoor').disabled = false;
-  $('wallDoorWidth').disabled = false;
-  $('wallFixtureKind').disabled = false;
-  $('wallRoomNumber').disabled = false;
-  $('wallRoomNumber').value = '';
-  $('wallLift').disabled = false;
+  wallDoorTarget=null;
+  $('wallDoorTools').hidden=true;
+  $('wallDoorError').textContent='';
+  $('addWallDoor').disabled=$('wallDoorWidth').disabled=$('wallRoomNumber').disabled=false;
+  $('wallRoomNumber').value='';
 }
-function updateWallFixturePrompt() {
-  const elevator = $('wallFixtureKind').value==='elevator';
-  $('wallDoorLocation').textContent = elevator?'是否创建电梯入口？':'是否开辟门洞？';
-  $('wallFixtureKindField').hidden = false;
-  $('wallFixtureWidthField').hidden = false;
-  $('wallFixtureWidthLabel').textContent = elevator?'入口宽度（米）':'门宽（米）';
-  $('wallRoomNumberField').hidden = elevator;
-  $('wallLiftField').hidden = !elevator;
-  $('wallLiftDetails').hidden = true;
-  $('addWallDoor').textContent = '是';
-  $('cancelWallDoor').textContent = '否';
-  if(elevator) {
-    const choices=liftChoices(floor().id);
-    const chosen=[pendingLiftPlacement,managedLiftId,$('wallLift').value]
-      .find(id=>choices.some(([liftId])=>liftId===id)) ?? choices[0]?.[0] ?? '';
-    options('wallLift',[...choices,['','新建一部电梯']],chosen);
-    const lift=documentMap.elevators.find(item=>item.id===$('wallLift').value);
-    if(lift) $('wallDoorWidth').value=lift.default_width;
-  }
-  $('wallDoorError').textContent = '';
-}
-$('wallFixtureKind').onchange = () => {updateWallFixturePrompt();draw();};
-$('wallLift').onchange=()=>{const lift=documentMap.elevators.find(item=>item.id===$('wallLift').value);if(lift)$('wallDoorWidth').value=lift.default_width;draw();};
-function showWallDoorPrompt(press,kind='door') {
-  wallDoorTarget = {id:press.wall.id,level:floor(),position:press.position};
-  $('wallFixtureKind').value = kind;
-  updateWallFixturePrompt();
+function showWallDoorPrompt(press) {
+  wallDoorTarget={id:press.wall.id,level:floor(),position:press.position};
   positionWallFixturePrompt(press.x,press.y);
 }
 function positionWallFixturePrompt(clientX,clientY) {
@@ -623,28 +592,8 @@ function positionWallFixturePrompt(clientX,clientY) {
   panel.style.top = Math.max(8,Math.min(viewport.height-panel.offsetHeight-8,top))+'px';
   $('addWallDoor').focus({preventScroll:true});
 }
-function showLiftLandingPrompt(entryId) {
-  const level = floor();
-  const entry = level.objects.find(object=>object.id===entryId&&object.kind==='elevator');
-  const lift = documentMap.elevators.find(item=>item.id===entry?.lift_id);
-  const landing = lift?.landings[level.id];
-  if (replay || landing?.entrance_id!==entryId || !canConfirmLiftLanding(lift,level.id)) return;
-  clearWallDoorTarget();
-  wallDoorTarget = {entryId,liftId:lift.id,level};
-  $('wallDoorLocation').textContent = '确认这部电梯的入口？';
-  for (const id of ['wallFixtureKindField','wallFixtureWidthField','wallRoomNumberField','wallLiftField']) $(id).hidden = true;
-  const details = $('wallLiftDetails');
-  details.textContent = lift.name+' · '+level.name+' · 入口宽度 '+entry.width+' 米';
-  details.hidden = false;
-  $('wallDoorError').textContent = liftReports?.[lift.id]?.find(row=>row.floor_id===level.id)?.issues.join('；')||'';
-  $('addWallDoor').textContent = '确认入口';
-  $('cancelWallDoor').textContent = '关闭';
-  const bounds = canvas.getBoundingClientRect();
-  const [x,y] = point(entry.x,entry.y);
-  positionWallFixturePrompt(bounds.left+x*bounds.width/canvas.width,bounds.top+y*bounds.height/canvas.height);
-}
 function currentWallDoor() {
-  if (!wallDoorTarget || wallDoorTarget.entryId || wallDoorTarget.level!==floor()) return null;
+  if (!wallDoorTarget || wallDoorTarget.level!==floor()) return null;
   const wall = floor().objects.find(object=>object.id===wallDoorTarget.id);
   if (!wall || wall.kind!=='wall') return null;
   return {wall,placement:doorOnWall(wall,wallDoorTarget.position,Number($('wallDoorWidth').value))};
@@ -654,141 +603,43 @@ $('wallDoorWidth').oninput = () => {
   draw();
 };
 action('cancelWallDoor',()=>{clearWallDoorTarget();draw();});
-function makeWallElevator(level,wall,pose,click,angle) {
-  const normal = [-Math.sin(angle),Math.cos(angle)];
-  const side = (click[0]-pose.x)*normal[0]+(click[1]-pose.y)*normal[1];
-  const entrance = {...pose,id:uid(),kind:'elevator',asset:'elevator',name:'电梯入口',
-    wall_id:wall.id};
-  for (const sign of side<0?[-1,1]:[1,-1]) {
-    const point = (kind,name,along,distance,size) => ({
-      id:uid(),kind,name,elevator_id:entrance.id,auto_link:true,
-      x:pose.x+Math.cos(angle)*along+normal[0]*distance*sign,
-      y:pose.y+Math.sin(angle)*along+normal[1]*distance*sign,
-      width:size,height:size,rotation:pose.rotation
-    });
-    const waiting = point('waiting','候梯点',-.62,1.15,.35);
-    const exit = point('exit','出梯区域',.62,1.15,.8);
-    const fits = [waiting,exit].every(o=>footprintCorners(o).every(([x,y])=>
-      Math.abs(x)<=level.width/2 && Math.abs(y)<=level.height/2));
-    if (fits) return [{...entrance,waiting_id:waiting.id,exit_id:exit.id},waiting,exit];
-  }
-  throw Error('墙边空间不足，无法放置候梯点和出梯区域。');
-}
-async function confirmLiftLanding(target) {
-  const original = documentMap, revision = compileRevision;
-  const button = $('addWallDoor'), error = $('wallDoorError');
-  button.disabled = true;
-  error.textContent = '';
-  try {
-    const inspected = await api('/api/maps/elevators',{map:original,models:configuration.models,
-      action:'inspect',lift_id:target.liftId});
-    if (target!==wallDoorTarget || original!==documentMap || revision!==compileRevision) return;
-    const result = await confirmLiftStops(inspected,target.liftId,target.level.id);
-    if (target!==wallDoorTarget || original!==documentMap || revision!==compileRevision) return;
-    checkpoint();
-    const geometry = checkedGeometry?.map===original ? checkedGeometry : null;
-    documentMap = result.map;
-    rememberLiftPlacements(false);
-    dirty();
-    if (geometry) checkedGeometry={...geometry,map:documentMap};
-    liftReports = result.reports;
-    clearWallDoorTarget();
-    refresh();
-    notice(liftLandingNotice(result.reports[target.liftId]));
-  } catch (failure) {
-    if (target===wallDoorTarget) error.textContent = failure.message;
-  } finally {
-    if (target===wallDoorTarget) button.disabled = false;
-  }
-}
 action('addWallDoor',async()=>{
-  const target = wallDoorTarget;
-  const confirm = $('addWallDoor');
-  if (!target || confirm.disabled || replay) return;
-  if (target.entryId) return confirmLiftLanding(target);
-  const result = currentWallDoor();
-  const error = $('wallDoorError');
-  if (!result) return;
-  const {wall,placement} = result;
-  const elevator = $('wallFixtureKind').value==='elevator';
-  const fixtureName = elevator?'电梯入口':'门洞';
-  if (!placement) {
-    error.textContent = fixtureName+'宽度须为 0.4 至 5 米，且两端需留在墙内。';
+  const target=wallDoorTarget, button=$('addWallDoor'), error=$('wallDoorError');
+  if (!target || button.disabled || replay) return;
+  const result=currentWallDoor();
+  if (!result?.placement) {
+    error.textContent='门洞宽度须为 0.4 至 5 米，且两端需留在墙内。';
     return;
   }
-  const roomNumber = elevator?'':$('wallRoomNumber').value.trim();
-  const numberError = roomNumberError(target.level,roomNumber);
+  const roomNumber=$('wallRoomNumber').value.trim();
+  const numberError=roomNumberError(target.level,roomNumber);
   if (numberError) {error.textContent=numberError;return;}
-  const {pose,offset,angle,length,thickness} = placement;
-  const doors = floor().objects.filter(object=>['door','elevator'].includes(object.kind) && object.wall_id===wall.id);
-  if (doors.some(door=>{
-    const center=(door.x-wall.x)*Math.cos(angle)+(door.y-wall.y)*Math.sin(angle);
-    return Math.abs(center-offset)<(door.width+pose.width)/2+.001;
-  })) {
-    error.textContent = '与已有门洞或电梯入口重叠，请换一个位置。';
-    return;
-  }
-  const revision = compileRevision;
-  const original = documentMap;
-  const reshape = elevator ? {} : {width:length,height:thickness,rotation:pose.rotation};
-  let objects;
-  if (elevator) {
-    try {objects=makeWallElevator(target.level,wall,pose,target.position,angle);}
-    catch (failure) {error.textContent=failure.message;return;}
-  } else {
-    const door = {...pose,id:uid(),kind:'door',asset:'door',name:'病房门',wall_id:wall.id};
-    if (roomNumber) door.room_number = roomNumber;
-    objects = [door];
-  }
-  let candidate = clone(original);
-  const candidateFloor = candidate.floors.find(level=>level.id===target.level.id);
-  Object.assign(candidateFloor.objects.find(object=>object.id===wall.id),reshape);
-  candidateFloor.objects.push(...objects);
-  if(elevator) {
-    try {attachLiftLanding(candidate,candidateFloor.id,objects[0].id,$('wallLift').value);}
-    catch(failure) {error.textContent=failure.message;return;}
-  }
-  confirm.disabled = true;
-  $('wallDoorWidth').disabled = true;
-  $('wallFixtureKind').disabled = true;
-  $('wallRoomNumber').disabled = true;
-  $('wallLift').disabled = true;
-  error.textContent = '';
+  const {wall,placement:{pose,length,thickness}}=result;
+  const revision=compileRevision, original=documentMap, candidate=clone(original);
+  const level=candidate.floors.find(item=>item.id===target.level.id);
+  Object.assign(level.objects.find(item=>item.id===wall.id),{width:length,height:thickness,rotation:pose.rotation});
+  const door={...pose,id:uid(),kind:'door',asset:'door',name:'病房门',wall_id:wall.id};
+  if (roomNumber) door.room_number=roomNumber;
+  level.objects.push(door);
+  button.disabled=$('wallDoorWidth').disabled=$('wallRoomNumber').disabled=true;
+  error.textContent='';
   try {
-    let elevatorResult;
-    if (elevator) {
-      elevatorResult = await placeLiftLanding(candidate,objects[0].lift_id,candidateFloor.id);
-      if (target!==wallDoorTarget || original!==documentMap || revision!==compileRevision) return;
-      candidate = elevatorResult.map;
-    }
-    const compiledDoor = await api('/api/maps/compile',candidate);
+    const result=await api('/api/maps/compile',candidate);
     if (target!==wallDoorTarget || original!==documentMap || revision!==compileRevision) return;
-    if (!compiledDoor.validation.valid) {
-      const issues=[...compiledDoor.validation.structure,...compiledDoor.validation.geometry];
-      error.textContent = '暂不能创建'+fixtureName+'：'+issues[0];
-      return;
-    }
+    if (!result.validation.valid) throw Error([...result.validation.structure,...result.validation.geometry][0]);
     checkpoint();
     documentMap=candidate;
-    selected = elevator?objects[0].id:null;
-    if(elevator) {managedLiftId=objects[0].lift_id;pendingLiftPlacement='';}
+    selected=null;
     setBuildMode('select');
-    if(elevator) rememberLiftPlacements(false);
     dirty();
-    if(elevator) liftReports=elevatorResult.reports;
-    compiled = compiledDoor.floors;
-    checkedGeometry = {...compiledDoor.validation,map:documentMap};
+    compiled=result.floors;
+    checkedGeometry={...result.validation,map:documentMap};
     refresh();
-    if (elevator) {
-      const rows = liftReports[managedLiftId];
-      const source = rows.find(row=>row.floor_id===candidateFloor.id);
-      notice(source.status==='ready'?liftLandingNotice(rows):
-        '本层电梯入口已创建，需调整：'+source.issues.join('；')+'。');
-    } else notice('已切开 '+pose.width.toFixed(2)+' 米宽的门洞。');
+    notice('已切开 '+pose.width.toFixed(2)+' 米宽的门洞。');
   } catch (failure) {
-    if (target===wallDoorTarget) error.textContent = fixtureName+'生成失败，请重试。'+failure.message;
+    if (target===wallDoorTarget) error.textContent='暂不能创建门洞：'+failure.message;
   } finally {
-    if (target===wallDoorTarget) {confirm.disabled = false;$('wallDoorWidth').disabled = false;$('wallFixtureKind').disabled = false;$('wallRoomNumber').disabled = false;$('wallLift').disabled = false;}
+    if (target===wallDoorTarget) button.disabled=$('wallDoorWidth').disabled=$('wallRoomNumber').disabled=false;
   }
 });
 function applyFootprint(start,end) {
@@ -796,6 +647,11 @@ function applyFootprint(start,end) {
   if(width<2||height<2){notice('楼层范围至少 2 × 2 米，请重新拖框');return;}
   const f=floor(),center=[start[0]+Math.sign(end[0]-start[0])*width/2,
     start[1]+Math.sign(end[1]-start[1])*height/2];
+  if (wardSceneFloors(documentMap)[documentMap.floors.indexOf(f)].elevators.some(item=>
+    documentMap.elevators.some(lift=>lift.id===item.id && lift.shaft))) {
+    notice('该层有贯穿井道。请先移除井道，再修改楼层边界。');
+    return;
+  }
   checkpoint();
   for(const object of f.objects){object.x-=center[0];object.y-=center[1];}
   if(f.background){f.background.x-=center[0];f.background.y-=center[1];}
@@ -819,12 +675,11 @@ canvas.onpointerdown=event=>{
   if(replay)return;
   if(calibration){originalPointerDown(event);return;}
   const pos=world(event);
-  if ($('tool').value==='elevator') {placeItem(catalogItems.find(item=>item.kind==='elevator'),pos);return;}
   if(buildMode==='paste'){pasteGroup(pos);return;}
   if(buildMode==='place'&&activeCard){placeItem(activeCard,pos);return;}
-  if(buildMode==='floor'||buildMode==='room'||buildMode==='wall'||buildMode==='box') {const start=buildMode==='wall'?wallSnap(pos):pos;buildingGesture={kind:buildMode,start,end:start};canvas.setPointerCapture(event.pointerId);draw();return;}
+  if(buildMode==='floor'||buildMode==='room'||buildMode==='wall'||buildMode==='box'||buildMode==='measure') {const start=buildMode==='wall'?wallSnap(pos):pos;buildingGesture={kind:buildMode,start,end:start};canvas.setPointerCapture(event.pointerId);draw();return;}
   const object=floor().objects.find(o=>o.id===selected);
-  if(object&&!object.boundary_side){const controls=handles(object),tolerance=12/transform().scale;
+  if(object&&!object.boundary_side&&!shaftMarker(object)){const controls=handles(object),tolerance=12/transform().scale;
     for(const name of ['resize','rotate'])if(Math.hypot(pos[0]-controls[name][0],pos[1]-controls[name][1])<tolerance){checkpoint();buildingGesture={kind:name,object,original:clone(object),start:pos};canvas.setPointerCapture(event.pointerId);return;}}
   clearWallDoorTarget();
   const wall = $('tool').value==='select' ? hit(pos) : null;
@@ -834,6 +689,7 @@ canvas.onpointerdown=event=>{
     return;
   }
   originalPointerDown(event);
+  if (shaftMarker(dragging?.object)) dragging=null;
   if(dragging?.object.boundary_side){dragging=null;notice('外墙跟随楼层范围；用“拖框创建楼层范围”调整整层面积');}
 };
 canvas.onpointermove=event=>{
@@ -847,7 +703,7 @@ canvas.onpointermove=event=>{
   if (buildMode==='paste' && groupPlacement) {groupPlacement.target=world(event);draw();return;}
   if (!buildingGesture && buildMode==='wall') {wallSnap(world(event));draw();return;}
   if(buildingGesture){const pos=world(event),gesture=buildingGesture;
-    if(['floor','room','wall','box'].includes(gesture.kind)){gesture.end=gesture.kind==='wall'?wallSnap(pos):pos;draw();return;}
+    if(['floor','room','wall','box','measure'].includes(gesture.kind)){gesture.end=gesture.kind==='wall'?wallSnap(pos):pos;draw();return;}
     const object=gesture.object,before=clone(object),angle=object.rotation*Math.PI/180;
     if(gesture.kind==='rotate')object.rotation=Math.round((Math.atan2(pos[1]-object.y,pos[0]-object.x)*180/Math.PI-90)/15)*15;
     else {const dx=pos[0]-object.x,dy=pos[1]-object.y;object.width=Math.max(.1,snap(2*Math.abs(dx*Math.cos(angle)+dy*Math.sin(angle))));object.height=Math.max(.1,snap(2*Math.abs(-dx*Math.sin(angle)+dy*Math.cos(angle))));}
@@ -866,7 +722,7 @@ canvas.onpointermove=event=>{
   }
   originalPointerMove(event);
 };
-canvas.onpointerup=()=>{
+canvas.onpointerup=event=>{
   if (wallPress) {
     const press = wallPress;
     wallPress = null;
@@ -876,45 +732,39 @@ canvas.onpointerup=()=>{
     return;
   }
   if(buildingGesture){const gesture=buildingGesture;buildingGesture=null;
+    if(gesture.kind==='measure'){
+      const end=event?world(event):gesture.end;
+      const distance=Math.hypot(end[0]-gesture.start[0],end[1]-gesture.start[1]);
+      notice('测量距离 '+distance.toFixed(2)+' 米');draw();return;
+    }
     if(gesture.kind==='box'){selectObjectsInBox(gesture.start,gesture.end);setBuildMode('select');refresh();return;}
     if(gesture.kind==='room'){createRoom(gesture.start,gesture.end);return;}
     if(gesture.kind==='floor'){applyFootprint(gesture.start,gesture.end);return;}
-    if(gesture.kind==='wall'){const length=Math.hypot(gesture.end[0]-gesture.start[0],gesture.end[1]-gesture.start[1]);if(length>=.2){checkpoint();const object={id:uid(),kind:'wall',asset:'wall',name:'隔墙',x:(gesture.start[0]+gesture.end[0])/2,y:(gesture.start[1]+gesture.end[1])/2,width:length,height:.2,rotation:Math.atan2(gesture.end[1]-gesture.start[1],gesture.end[0]-gesture.start[0])*180/Math.PI};floor().objects.push(object);selected=object.id;dirty();}setBuildMode('select');}
+    if (gesture.kind==='wall') {
+      const [ax,ay]=gesture.start, [bx,by]=gesture.end;
+      const source=ZhongyiFloorplan.wallBetween(uid(),{x:ax,y:-ay},{x:bx,y:-by});
+      if (source.size>=.2) {
+        checkpoint();
+        const wall={id:source.id,kind:source.kind,asset:'wall',name:'隔墙',
+          x:source.x,y:-source.y,width:source.size,height:.2,rotation:-source.angle};
+        floor().objects.push(wall);
+        selected=wall.id;
+        dirty();
+      }
+      setBuildMode('select');
+    }
     refresh();compile().catch(error=>notice(error.message));return;
   }
   originalPointerUp();
 };
 canvas.onpointercancel=()=>{buildingGesture=null;dragging=null;snapHint=null;wallPress=null;draw();};
-draw=function(){
-  originalDraw();if(!documentMap)return;
-  const f=floor(),scale=transform().scale;$('floorArea').textContent=`${f.width.toFixed(1)} × ${f.height.toFixed(1)} m · ${(f.width*f.height).toFixed(1)} m²`;
-  for(const object of f.objects){const item=catalogItems.find(item=>item.key===(object.asset||object.kind));if(!item||['wall','door','elevator'].includes(object.kind))continue;
-    const [x,y]=point(object.x,object.y);ctx.save();ctx.translate(x,y);ctx.rotate(-object.rotation*Math.PI/180);symbol(ctx,item,object.width*scale,object.height*scale);ctx.restore();}
-  const object=f.objects.find(o=>o.id===selected);
-  if(object&&!object.boundary_side&&!replay&&(typeof workspaceAllowsEditing!=='function'||workspaceAllowsEditing())){rectangle(object,'#167364',true);const controls=handles(object);ctx.strokeStyle='#167364';ctx.beginPath();ctx.moveTo(...point(object.x,object.y));ctx.lineTo(...point(...controls.rotate));ctx.stroke();for(const key of ['resize','rotate']){const [x,y]=point(...controls[key]);ctx.fillStyle='white';ctx.strokeStyle='#167364';ctx.beginPath();if(key==='rotate')ctx.arc(x,y,7,0,Math.PI*2);else ctx.rect(x-6,y-6,12,12);ctx.fill();ctx.stroke();}}
-  if(ghostObject){ctx.globalAlpha=.6;rectangle({x:snap(ghostObject.pos[0]),y:snap(ghostObject.pos[1]),width:ghostObject.item.width,height:ghostObject.item.height,rotation:0},ghostObject.item.color);ctx.globalAlpha=1;}
-  if (buildingGesture?.kind==='wall' && buildingGesture.end) {
-    ctx.save();
-    ctx.strokeStyle='#167364';ctx.lineWidth=3;ctx.setLineDash([8,5]);
-    ctx.beginPath();ctx.moveTo(...point(...buildingGesture.start));
-    ctx.lineTo(...point(...buildingGesture.end));ctx.stroke();
-    ctx.restore();
-  }
-};
-// All edits share an undo entry, including vehicle poses moved by re-centering a floor.
-checkpoint=function(){
-  history.push({map:clone(documentMap),config:clone(configuration),floorId:floor().id});
-  if (history.length>80) history.shift();
-};
 action('undo', async () => {
   if (!canUndoMap()) return;
   hideModelTooltip();
   const entry = history.pop();
-  documentMap = entry.map || entry;
-  if (entry.config) {
-    configuration = entry.config;
-    configOptions();
-  }
+  documentMap=entry.map;
+  configuration=entry.config;
+  configOptions();
   selected = null;
   setBuildMode('select');
   refresh(entry.floorId);
@@ -930,12 +780,12 @@ action('deleteFloor',async()=>{
   const index = documentMap.floors.indexOf(level);
   checkpoint();
   documentMap.floors.splice(index,1);
+  const removedShafts=documentMap.elevators.filter(lift=>lift.shaft &&
+    lift.served_floors.includes(level.id) && lift.served_floors.length===2);
+  const removedMarkers=new Set(removedShafts.flatMap(lift=>[...shaftMarkers(lift)]));
+  documentMap.elevators=documentMap.elevators.filter(lift=>!removedShafts.includes(lift));
   for (const remaining of documentMap.floors) {
-    for (const object of remaining.objects) {
-      if (!Array.isArray(object.service_floors) || !object.service_floors.includes(level.id)) continue;
-      object.service_floors = object.service_floors.filter(id=>id!==level.id);
-      if (object.kind==='elevator' && !object.service_floors.length) object.service_floors.push(remaining.id);
-    }
+    remaining.objects=remaining.objects.filter(item=>!removedMarkers.has(item.id));
   }
   // Match the parking point as well because instance settings are shared across maps.
   const parking = new Set(level.objects.filter(object=>object.kind==='parking').map(object=>object.id));
@@ -949,6 +799,7 @@ action('deleteFloor',async()=>{
   dirty();
   refresh(documentMap.floors[Math.min(index,documentMap.floors.length-1)].id);
   notice('已删除「'+level.name+'」'+(removedInstances?'及 '+removedInstances+' 台关联车辆':'')+
+    (removedShafts.length?'，已同步移除仅剩一站的井道':'')+
     '。按 Ctrl+Z 撤销，点击「保存新版本」保留修改。');
   await compile();
 });
@@ -957,12 +808,13 @@ $('blank').onclick=async()=>{await oldBlank();setBuildMode('floor');notice('先�
 const oldAddFloor=$('addFloor').onclick;
 $('addFloor').onclick=async()=>{await oldAddFloor();setBuildMode('floor');notice('在新楼层画布拖出面积范围，然后拖入物品');};
 action('resizeFloor',()=>{const width=Number($('floorWidth').value),height=Number($('floorHeight').value);if(!Number.isFinite(width)||!Number.isFinite(height)||width<2||height<2||width>100||height>100)throw Error('楼层长宽应在 2 至 100 米之间');applyFootprint([-width/2,-height/2],[width/2,height/2]);});
-action('rotate',async()=>{const object=floor().objects.find(o=>o.id===selected);if(!object||object.boundary_side)return;checkpoint();const before=clone(object);object.rotation=(object.rotation+15)%360;attachedMove(before,object);dirty();refresh();await compile();});
+action('rotate',async()=>{const object=floor().objects.find(o=>o.id===selected);if(!object||object.boundary_side||shaftMarker(object))return;checkpoint();const before=clone(object);object.rotation=(object.rotation+15)%360;attachedMove(before,object);dirty();refresh();await compile();});
 async function deleteSelectedObject() {
   if (!documentMap || replay || dragging || buildingGesture || catalogDrag || cameraDrag) return;
   const objects = floor().objects;
   const object = objects.find(item=>item.id===selected);
   if (!object) return;
+  if (shaftMarker(object)) {notice('请通过「电梯与井道」编辑或删除整座井道。');return;}
   hideModelTooltip();
   checkpoint();
   const removed = new Set([object.id]);
@@ -1004,78 +856,40 @@ window.addEventListener('keydown',event=>{
 window.addEventListener('scroll',hideModelTooltip,true);
 /* Orthographic raised geometry, using the same compiled wall pieces as physics. */
 let raisedView = true;
-const planDraw = draw;
 const planTransform = transform;
 const planPoint = point;
 const planWorld = world;
 const planHit = hit;
-const viewButton = document.createElement('button');
-viewButton.textContent = '切换平面编辑';
-$('drawFloor').parentElement.append(viewButton);
-viewButton.onclick = () => {
-  raisedView = !raisedView;
-  viewButton.textContent = raisedView ? '切换平面编辑' : '切换立体建模';
-  for (const id of ['orbitCamera','cameraLeft','cameraRight','cameraTop']) $(id).hidden = !raisedView;
-  $('cameraZoom').textContent = '100%';
-  Object.assign(camera,cameraDefaults);
-  updateCanvasCursor();
-  draw();
-};
-const radians = Math.PI / 180;
-const cameraDefaults = {azimuth: 14, elevation: 59, zoom: 1, focusX: 0, focusY: 0};
+const radians = Math.PI/180;
+const cameraDefaults = {azimuth:-22,elevation:59,zoom:1,focusX:0,focusY:0};
 const camera = {...cameraDefaults};
-const buildingCameraDefaults = {azimuth:17,elevation:32,zoom:1};
+const buildingCameraDefaults = {azimuth:-22,elevation:Math.asin(.56)/radians,zoom:1};
 const buildingCamera = {...buildingCameraDefaults};
-const buildingSpinSpeed = 1.5; // Degrees per second, clockwise.
-let buildingSpinEnabled = true;
-let buildingSpinFrame = null;
-let lastBuildingFrame = null;
-let resumeBuildingSpinAt = 0;
-
-function stopBuildingSpin() {
-  if (buildingSpinFrame!==null) cancelAnimationFrame(buildingSpinFrame);
-  buildingSpinFrame = null;
-  lastBuildingFrame = null;
-}
-function animateBuilding(time) {
-  buildingSpinFrame = null;
-  if (!buildingOverview || !buildingSpinEnabled) return;
-  if (cameraDrag || time<resumeBuildingSpinAt) {
-    lastBuildingFrame = null;
-  } else if (lastBuildingFrame===null) {
-    lastBuildingFrame = time;
-  } else if (time-lastBuildingFrame>=50) {
-    const seconds = Math.min(time-lastBuildingFrame,100)/1000;
-    lastBuildingFrame = time;
-    buildingCamera.azimuth = (buildingCamera.azimuth+seconds*buildingSpinSpeed)%360;
-    draw();
-  }
-  buildingSpinFrame = requestAnimationFrame(animateBuilding);
-}
-function updateBuildingSpin() {
-  const button = $('buildingSpin');
-  button.hidden = !buildingOverview;
-  button.textContent = buildingSpinEnabled ? '暂停旋转' : '继续旋转';
-  if (buildingOverview && buildingSpinEnabled) {
-    if (buildingSpinFrame===null) buildingSpinFrame = requestAnimationFrame(animateBuilding);
-  } else stopBuildingSpin();
-}
-$('buildingSpin').onclick = () => {
-  buildingSpinEnabled = !buildingSpinEnabled;
-  resumeBuildingSpinAt = 0;
-  updateBuildingSpin();
-};
-function holdBuildingSpin() {
-  if (buildingOverview) resumeBuildingSpinAt = performance.now()+4000;
-}
-function updateZoomLabel() {
-  zoomLabel.textContent = Math.round((buildingOverview?buildingCamera.zoom:camera.zoom)*100)+'%';
-}
+const {beginOrbit,dragOrbit}=ZhongyiFloorplan;
 let fittedViewport = null;
 let cameraDrag = null;
 let frameProjection = null;
-const orbitButton = $('orbitCamera');
-const zoomLabel = $('cameraZoom');
+
+function isSpatialMap() {return buildingOverview || raisedView;}
+function syncCameraControls() {
+  $('mapProjection').textContent=isSpatialMap()?'平面图':'立体图';
+  $('cameraTurn').disabled=!isSpatialMap();
+  $('panCamera').hidden=buildingOverview || document.body.dataset.workspaceView==='overview';
+  $('buildingView').setAttribute('aria-pressed',String(buildingOverview));
+  const spread=$('buildingSpread');
+  spread.disabled=!buildingOverview || documentMap.floors.length<2;
+  spread.setAttribute('aria-pressed',String(!spread.disabled&&buildingExpanded));
+}
+action('mapProjection',()=>{
+  if (!documentMap || cameraDrag || dragging || buildingGesture || catalogDrag) return;
+  raisedView=!isSpatialMap();
+  if (buildingOverview) setBuildingOverview(false);
+  Object.assign(camera,cameraDefaults);
+  syncCameraControls();
+  updateViewportHelp();
+  updateCanvasCursor();
+  draw();
+});
 
 function cameraAxes() {
   const azimuth = camera.azimuth * radians;
@@ -1108,8 +922,9 @@ function fittedFloor(floor) {
   if (fittedViewport?.width === floor.width && fittedViewport.height === floor.height &&
       fittedViewport.canvasWidth === canvas.width && fittedViewport.canvasHeight === canvas.height) return fittedViewport;
   const azimuth = cameraDefaults.azimuth*radians, elevation = cameraDefaults.elevation*radians;
-  const width = Math.cos(azimuth)*floor.width + Math.sin(azimuth)*floor.height;
-  const depth = Math.sin(azimuth)*floor.width + Math.cos(azimuth)*floor.height;
+  const cos=Math.abs(Math.cos(azimuth)), sin=Math.abs(Math.sin(azimuth));
+  const width=cos*floor.width+sin*floor.height;
+  const depth=sin*floor.width+cos*floor.height;
   const modelHeight = 2.2;
   const scale = Math.min((canvas.width-48)/width,
     (canvas.height-80)/(Math.sin(elevation)*depth + Math.cos(elevation)*(modelHeight+.15)));
@@ -1137,61 +952,52 @@ world = function(event) {
 };
 function zoomCamera(factor, anchor) {
   if (!documentMap) return;
-  if (buildingOverview) {
-    holdBuildingSpin();
-    buildingCamera.zoom = Math.max(.4,Math.min(3,buildingCamera.zoom*factor));
-    updateZoomLabel();
-    draw();
-    return;
+  const limit=value=>Math.max(.55,Math.min(2.5,value));
+  if (buildingOverview) buildingCamera.zoom=limit(buildingCamera.zoom*factor);
+  else {
+    const ground=groundPosition(...anchor);
+    camera.zoom=limit(camera.zoom*factor);
+    const after=groundPosition(...anchor);
+    camera.focusX+=ground[0]-after[0];
+    camera.focusY+=ground[1]-after[1];
   }
-  const ground = groundPosition(...anchor);
-  camera.zoom = Math.max(.4, Math.min(4, camera.zoom*factor));
-  const after = groundPosition(...anchor);
-  camera.focusX += ground[0]-after[0];
-  camera.focusY += ground[1]-after[1];
-  updateZoomLabel();
   draw();
 }
-function orbitCamera(dx, dy) {
-  holdBuildingSpin();
-  const view = buildingOverview ? buildingCamera : camera;
-  view.azimuth = (view.azimuth+dx)%360;
-  view.elevation = Math.max(12, Math.min(buildingOverview?75:90,view.elevation+dy));
+const viewCenter=()=>[canvas.width/2,canvas.height/2];
+$('cameraIn').onclick=()=>zoomCamera(1.2,viewCenter());
+$('cameraOut').onclick=()=>zoomCamera(1/1.2,viewCenter());
+$('cameraTurn').onclick=()=>{
+  const view=buildingOverview?buildingCamera:camera;
+  view.azimuth=(view.azimuth+15)%360;
   draw();
-}
-const viewCenter = () => [canvas.width/2,canvas.height/2];
-$('cameraIn').onclick = () => zoomCamera(1.2, viewCenter());
-$('cameraOut').onclick = () => zoomCamera(1/1.2, viewCenter());
-$('cameraLeft').onclick = () => orbitCamera(-30,0);
-$('cameraRight').onclick = () => orbitCamera(30,0);
-$('cameraFit').onclick = () => {
-  if (buildingOverview) {
-    Object.assign(buildingCamera,buildingCameraDefaults);
-    holdBuildingSpin();
-  }
+};
+$('cameraFit').onclick=()=>{
+  if (buildingOverview) Object.assign(buildingCamera,buildingCameraDefaults);
   else Object.assign(camera,cameraDefaults);
-  updateZoomLabel();
   draw();
 };
-$('cameraTop').onclick = () => {
-  camera.azimuth = 0;
-  camera.elevation = 90;
-  draw();
-};
+canvas.addEventListener('wheel',event=>{
+  if (!documentMap || cameraDrag || buildingGesture || dragging || catalogDrag || event.ctrlKey) return;
+  event.preventDefault();
+  zoomCamera(event.deltaY<0?1.1:1/1.1,canvasPosition(event));
+},{passive:false});
+canvas.addEventListener('contextmenu',event=>{
+  if (isSpatialMap()) event.preventDefault();
+});
 function updateCanvasCursor() {
-  canvas.style.cursor = buildingOverview ? (hoveredLevel ? 'pointer' : 'default') :
-    cameraDrag ? 'grabbing' : buildMode==='pan' ? 'grab' : taskPicking ? 'crosshair' :
-    buildMode==='select' ? 'default' : 'crosshair';
+  canvas.style.cursor=cameraDrag?'grabbing':buildMode==='pan'||buildingOverview?'grab':
+    taskPicking||buildMode!=='select'?'crosshair':raisedView?'grab':'default';
 }
 const editPointerDown = canvas.onpointerdown;
 const editPointerMove = canvas.onpointermove;
 const editPointerUp = canvas.onpointerup;
 const editPointerCancel = canvas.onpointercancel;
-function startCameraDrag(event, surface, pan) {
+function startCameraDrag(event, pan=false, onTap=null) {
   event.preventDefault();
-  cameraDrag = {pointer:event.pointerId,position:canvasPosition(event),pan,
-    clientX:event.clientX,clientY:event.clientY};
-  surface.setPointerCapture(event.pointerId);
+  const view=buildingOverview?buildingCamera:camera;
+  cameraDrag={...beginOrbit(event,{yaw:view.azimuth*radians,tilt:Math.sin(view.elevation*radians)}),
+    view,pan,onTap,position:canvasPosition(event)};
+  canvas.setPointerCapture(event.pointerId);
   updateCanvasCursor();
 }
 function pickCanvasTaskBed(event) {
@@ -1214,6 +1020,107 @@ function bedAtPointer(level, pointer, elevated, projection=transform(), topOffse
   }
   return beds.findLast(object=>containsPoint(object,ground));
 }
+function pickCanvasTaskRoom(event) {
+  const position=world(event);
+  const door=doorAtRoomLabel(position) || doorAtPosition(position);
+  if (!door) {taskFeedback('请点击病房门。',true);return;}
+  const room=taskRoomsOn(floor()).find(item=>item.id===door.id);
+  if (!room?.beds.length) {
+    taskFeedback('这扇门未识别到病房床位。可在地图建模中填写门的病房编号和床位的所属病房。',true);
+    return;
+  }
+  selectTaskRoom(room);
+}
+function pickMapPoint(event) {
+  if (pickingObstaclePosition && viewingCurrentRun()) pickObstaclePosition(world(event));
+  else if (taskPicking==='room') pickCanvasTaskRoom(event);
+  else pickCanvasTaskBed(event);
+}
+function selectOverviewFloor(event) {
+  const level=overviewFloorAt(canvasPosition(event));
+  if (level) {
+    $('floor').value=level;
+    $('floor').onchange();
+  }
+}
+canvas.onpointerdown=event=>{
+  if (!documentMap || !event.isPrimary || cameraDrag) return;
+  if (event.button===2 && isSpatialMap()) {
+    startCameraDrag(event);
+    return;
+  }
+  if (event.button!==0) return;
+  hideModelTooltip();
+  if (buildingOverview) {
+    startCameraDrag(event,false,selectOverviewFloor);
+    return;
+  }
+  if (buildMode==='pan') {
+    startCameraDrag(event,true);
+    return;
+  }
+  if (!replay && (taskPicking || (pickingObstaclePosition && viewingCurrentRun()))) {
+    if (raisedView) startCameraDrag(event,false,pickMapPoint);
+    else pickMapPoint(event);
+    return;
+  }
+  if (!workspaceAllowsEditing() || replay) {
+    if (raisedView) startCameraDrag(event);
+    return;
+  }
+  if (raisedView && !calibration && buildMode==='select' && $('tool').value==='select') {
+    const pos=world(event), object=floor().objects.find(item=>item.id===selected);
+    const activeHandle=object&&!object.boundary_side&&!shaftMarker(object)&&
+      Object.values(handles(object)).some(([x,y])=>Math.hypot(pos[0]-x,pos[1]-y)<12/transform().scale);
+    if (!activeHandle && !hit(pos)) {
+      startCameraDrag(event,false,()=>{
+        selected=null;
+        clearWallDoorTarget();
+        inspector();
+        draw();
+      });
+      return;
+    }
+  }
+  editPointerDown(event);
+};
+function moveCameraDrag(event) {
+  const gesture=cameraDrag;
+  if (gesture.pointer!==event.pointerId) return;
+  if (gesture.pan) {
+    const position=canvasPosition(event), projection=transform();
+    const previous=groundPosition(...gesture.position,projection);
+    const current=groundPosition(...position,projection);
+    camera.focusX+=previous[0]-current[0];
+    camera.focusY+=previous[1]-current[1];
+    gesture.position=position;
+  } else {
+    const orbit=dragOrbit(gesture,event);
+    if (!orbit) return;
+    gesture.view.azimuth=orbit.yaw/radians;
+    gesture.view.elevation=Math.asin(orbit.tilt)/radians;
+  }
+  draw();
+}
+canvas.onpointermove=event=>{
+  if (cameraDrag) {moveCameraDrag(event);return;}
+  if (buildingOverview) {
+    const level=overviewFloorAt(canvasPosition(event));
+    hoveredCanvasPointer=event.pointerType==='mouse'&&!event.buttons
+      ? {clientX:event.clientX,clientY:event.clientY}:null;
+    if (level!==hoveredLevel) {hoveredLevel=level;draw();}
+    else refreshOverviewTooltip();
+    return;
+  }
+  editPointerMove(event);
+  if (event.pointerType!=='mouse' || event.buttons || !documentMap || dragging || calibration ||
+      buildingGesture || catalogDrag || buildMode!=='select' || $('tool').value!=='select') {
+    hideModelTooltip();
+    return;
+  }
+  hoveredCanvasPointer = {clientX:event.clientX,clientY:event.clientY};
+  refreshCanvasTooltip(bedVitalsOnFloor(floor(),visibleBedVitals()));
+};
 
 const bedHover = $('bedHover');
 let hoveredBed = null, bedHoverTimer;
@@ -1266,91 +1173,16 @@ bedHover.onpointerleave=leaveBedTooltip;
 bedHover.onfocusin=()=>clearTimeout(bedHoverTimer);
 bedHover.onfocusout=()=>setTimeout(leaveBedTooltip,0);
 document.addEventListener('keydown',event=>{if (event.key==='Escape') hideBedTooltip();});
-function pickCanvasTaskRoom(event) {
-  const position=world(event);
-  const door=doorAtRoomLabel(position) || doorAtPosition(position);
-  if (!door) {taskFeedback('请点击病房门。',true);return;}
-  const room=taskRoomsOn(floor()).find(item=>item.id===door.id);
-  if (!room?.beds.length) {
-    taskFeedback('这扇门未识别到病房床位。可在地图建模中填写门的病房编号和床位的所属病房。',true);
-    return;
-  }
-  selectTaskRoom(room);
-}
-canvas.onpointerdown = event => {
-  hideModelTooltip();
-  hideBedTooltip();
-  if (event.button!==0 || cameraDrag) return;
-  if (buildingOverview) {
-    const level = overviewFloorAt(canvasPosition(event));
-    if (level) {
-      $('floor').value = level;
-      $('floor').onchange();
-    }
-    return;
-  }
-  if (buildMode==='pan') {
-    if (documentMap) startCameraDrag(event,canvas,true);
-    return;
-  }
-  if (documentMap && pickingObstaclePosition && viewingCurrentRun() && !replay) {
-    pickObstaclePosition(world(event));
-    return;
-  }
-  if (documentMap && taskPicking && !replay) {
-    if (taskPicking==='room') pickCanvasTaskRoom(event);
-    else pickCanvasTaskBed(event);
-    return;
-  }
-  if (typeof workspaceAllowsEditing==='function'&&!workspaceAllowsEditing()) return;
-  editPointerDown(event);
-};
-function moveCameraDrag(event) {
-  if (cameraDrag.pointer!==event.pointerId) return;
-  const position = canvasPosition(event);
-  if (cameraDrag.pan) {
-    const projection = transform();
-    const previous = groundPosition(...cameraDrag.position,projection);
-    const current = groundPosition(...position,projection);
-    camera.focusX += previous[0]-current[0];
-    camera.focusY += previous[1]-current[1];
-    draw();
-  } else {
-    orbitCamera((event.clientX-cameraDrag.clientX)*.35,(event.clientY-cameraDrag.clientY)*.25);
-  }
-  cameraDrag.position = position;
-  cameraDrag.clientX = event.clientX;
-  cameraDrag.clientY = event.clientY;
-}
-canvas.onpointermove = event => {
-  if (buildingOverview) {
-    const level = overviewFloorAt(canvasPosition(event));
-    hoveredCanvasPointer = event.pointerType==='mouse' && !event.buttons
-      ? {clientX:event.clientX,clientY:event.clientY} : null;
-    if (level!==hoveredLevel) {hoveredLevel=level;updateCanvasCursor();draw();}
-    else refreshOverviewTooltip();
-    return;
-  }
-  if (cameraDrag) {moveCameraDrag(event);return;}
-  editPointerMove(event);
-  if (event.pointerType!=='mouse' || event.buttons || !documentMap || dragging || calibration ||
-      buildingGesture || catalogDrag || buildMode!=='select' || $('tool').value!=='select') {
-    hideModelTooltip();
-    hideBedTooltip();
-    return;
-  }
-  hoveredCanvasPointer = {clientX:event.clientX,clientY:event.clientY};
-  const results = bedVitalsOnFloor(floor(),visibleBedVitals());
-  const bed = documentMap.version && !replay ? bedAtPointer(floor(),event,raisedView) : null;
-  if (bed) {showBedTooltip(bed,event,results.get(bed.id));return;}
-  if (hoveredBed) {leaveBedTooltip();return;}
-  refreshCanvasTooltip(results);
-};
 function refreshCanvasTooltip(results) {
   const pointer=hoveredCanvasPointer;
   if (!pointer) return;
   const bed=bedAtPointer(floor(),pointer,raisedView);
   const inspection=bed && results.get(bed.id);
+  if (bed && !replay && !taskPicking && workbenchBed(floor().id,bed.id)) {
+    showBedTooltip(bed,pointer,inspection);
+    return;
+  }
+  if (hoveredBed) hideBedTooltip();
   if (inspection) {
     showBedInspection(floor(),bed,inspection,pointer);
     return;
@@ -1369,30 +1201,21 @@ function showBedInspection(level, bed, inspection, pointer) {
   positionModelTooltip(pointer.clientX,pointer.clientY);
 }
 canvas.addEventListener('pointerleave',()=>{
-  hideModelTooltip();
   leaveBedTooltip();
+  hideModelTooltip();
   if (buildingOverview && hoveredLevel) {hoveredLevel=null;updateCanvasCursor();draw();}
 });
 function endCameraDrag(event) {
-  if (!cameraDrag) return false;
-  if (cameraDrag.pointer===event.pointerId) {
-    cameraDrag = null;
-    holdBuildingSpin();
-    updateCanvasCursor();
-  }
+  if (!cameraDrag || cameraDrag.pointer!==event.pointerId) return false;
+  const gesture=cameraDrag;
+  cameraDrag=null;
+  updateCanvasCursor();
+  if (event.type==='pointerup' && !gesture.dragged) gesture.onTap?.(event);
   return true;
 }
-canvas.onpointerup = event => {if (!buildingOverview && !endCameraDrag(event)) editPointerUp(event);};
-canvas.onpointercancel = event => {if (!endCameraDrag(event)) editPointerCancel(event);};
+canvas.onpointerup=event=>{if (!endCameraDrag(event) && !buildingOverview) editPointerUp(event);};
+canvas.onpointercancel=event=>{if (!endCameraDrag(event)) editPointerCancel(event);};
 canvas.addEventListener('lostpointercapture',endCameraDrag);
-orbitButton.onpointerdown = event => {
-  if (event.button===0 && documentMap && (raisedView || buildingOverview) && !cameraDrag) startCameraDrag(event,orbitButton,false);
-};
-orbitButton.onpointermove = event => {if (cameraDrag) moveCameraDrag(event);};
-orbitButton.onpointerup = endCameraDrag;
-orbitButton.onpointercancel = endCameraDrag;
-orbitButton.addEventListener('lostpointercapture',endCameraDrag);
-orbitButton.onclick = event => {if (event.detail===0 && documentMap) orbitCamera(30,0);};
 function objectHeight(object) {return object.z ?? (object.kind==='wall'?1.5:.6);}
 function polygon(points,fill,stroke) {
   ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();
@@ -1417,24 +1240,6 @@ function block(object,height,colors,base=0) {
   }
   polygon(top,colors[0],'#53686e55');
 }
-function drawVehicleCylinder(xy,radius,color) {
-  const t=transform();
-  const height=.45;
-  const ring=z=>Array.from({length:24},(_,i)=>{
-    const angle=i*Math.PI/12;
-    return project3(xy[0]+radius*Math.cos(angle),xy[1]+radius*Math.sin(angle),z,t);
-  });
-  const bottom=ring(0),top=ring(height);
-  for (let i=0;i<bottom.length;i++) {
-    const j=(i+1)%bottom.length;
-    if ((bottom[j][0]-bottom[i][0])*(top[j][1]-bottom[j][1])>=-1e-6) continue;
-    const side=[bottom[i],bottom[j],top[j],top[i]];
-    polygon(side,color);
-    polygon(side,'#10243355');
-  }
-  polygon(top,color,'#243c49');
-}
-
 function runningFleetOnFloor(level) {
   if (!replay && (!viewingCurrentRun() || !state.started || state.run_id===editedFleetRunId)) return null;
   // In the robot view, other vehicles are shown only through measurement returns.
@@ -1482,98 +1287,15 @@ function showTaskRouteTooltip(pointer) {
   return true;
 }
 
-const fleetStatusLabels={moving:'行驶',waiting:'等待',servicing:'巡检',charging:'充电',
-  parked:'停放',returning:'回位',idle:'空闲'};
-function fleetLabel(robot) {
-  const label=fleetStatusLabels[robot.status];
-  return label?robot.id+'·'+label:robot.id;
-}
-function drawFleet(level,showLabels=true) {
+function sceneFleetOnFloor(level) {
   const parking=level.objects.filter(object=>object.kind==='parking');
   const robots=runningFleetOnFloor(level) ??
     (configuration?.instances||[]).filter(instance=>instance.floor_id===level.id).flatMap(instance=>{
       const spot=parking.find(point=>point.id===instance.parking_id);
       return spot?[{...instance,xy:[spot.x,spot.y]}]:[];
     });
-  const models=replay?.input?.models||configuration?.models||[];
-  const projection=transform();
-  ctx.save();
-  ctx.textAlign='center';
-  ctx.textBaseline='middle';
-  ctx.font='600 12px sans-serif';
-  if (showLabels && (viewingCurrentRun() || replay)) {
-    for (const visit of Object.values(state?.dispatch_plan||{})) {
-      if (robotPerceptionView() && visit.robot_id!==$('perceptionRobot').value) continue;
-      const robot=state.robots.find(item=>item.id===visit.robot_id);
-      const color=Array.isArray(robot?.color)
-        ? 'rgb('+robot.color.slice(0,3).map(value=>Math.round(value*255)).join(',')+')'
-        : (vehicleColors[robot?.color]||vehicleColors.blue)[1];
-      ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.setLineDash([5,5]);ctx.globalAlpha=.55;
-      for (const leg of visit.legs.filter(item=>item.floor_id===level.id && item.path.length)) {
-        ctx.beginPath();
-        leg.path.forEach(([x,y],index)=>{
-          const position=project3(x,y,0,projection);
-          if (index) ctx.lineTo(...position); else ctx.moveTo(...position);
-        });
-        ctx.stroke();
-      }
-    }
-    ctx.setLineDash([]);ctx.globalAlpha=1;
-  }
-  if (showLabels) {
-    const numbers=parkingNumbers(level);
-    for (const spot of parking) {
-      const [x,y]=project3(spot.x,spot.y,0,projection);
-      ctx.fillStyle='#25424f';
-      const charger=(state?.chargers||[]).find(item=>item.id===spot.id && item.floor_id===level.id);
-      if (spot.charger) ctx.fillStyle=charger?.robot_id?'#9d6a19':'#116c65';
-      ctx.fillText(spot.charger?'充电 '+spot.charger.number:numbers.get(spot.id),x,y+spot.height*projection.scale/2+9);
-    }
-  }
-  for (const robot of robots) {
-    const color=Array.isArray(robot.color)
-      ? 'rgb('+robot.color.slice(0,3).map(value=>Math.round(value*255)).join(',')+')'
-      : (vehicleColors[robot.color]||vehicleColors.blue)[1];
-    if (showLabels && robot.path?.length) {
-      const [start,...points]=routeScreenPoints(robot,projection);
-      ctx.beginPath();ctx.moveTo(...start);
-      for (const point of points) ctx.lineTo(...point);
-      ctx.lineJoin='round';ctx.lineCap='round';
-      ctx.strokeStyle='#ffffffdd';ctx.lineWidth=6;ctx.stroke();
-      ctx.strokeStyle=color;ctx.lineWidth=3;ctx.stroke();
-    }
-    const model=models.find(item=>item.id===robot.model_id);
-    const radius=model?Math.min(model.width,model.length)/2:.25;
-    drawVehicleCylinder(robot.xy,radius,color);
-    if (showLabels) {
-      const [x,y]=project3(...robot.xy,.45,projection);
-      ctx.fillStyle=robot.status==='waiting'?'#9a5b12':'#183442';
-      ctx.fillText(fleetLabel(robot),x,y-radius*projection.scale-7);
-    }
-  }
-  ctx.restore();
-}
-function detailObject(object,dx,dy,width,height) {
-  const a=(object.rotation||0)*Math.PI/180;
-  return {...object,x:object.x+dx*Math.cos(a)-dy*Math.sin(a),y:object.y+dx*Math.sin(a)+dy*Math.cos(a),width,height};
-}
-function raisedObject(object) {
-  const height=objectHeight(object);
-  if(object.kind==='wall'){block(object,height,['#9eafb1','#72888c','#829a9d']);return;}
-  if(object.kind==='bed') {
-    block(object,height,['#6a9dad','#345f72','#47798b']);
-    block(detailObject(object,0,0,object.width*.92,object.height*.92),.15,['#e2eff0','#adc6cb','#bfd8db'],height);
-    block(detailObject(object,0,object.height*.28,object.width*.78,object.height*.22),.12,['#f6fbf9','#c6d9dc','#dbe9e9'],height+.15);
-    for(const end of [-1,1])block(detailObject(object,0,end*object.height*.47,object.width,.07),.45,['#ccd9db','#8fa7ae','#a9bec4'],height*.7);
-    return;
-  }
-  const station=object.asset==='nurse_station'||object.name?.includes('station');
-  const colors=station?['#64b4bd','#287989','#3698a6']:['#cbb58f','#968266','#b39c78'];
-  block(object,height,colors);
-  if(station||object.asset==='desk'||object.asset==='equipment') {
-    block(detailObject(object,-object.width*.2,0,object.width*.22,object.height*.25),.08,['#314f5c','#193d4a','#275666'],height);
-    block(detailObject(object,-object.width*.2,object.height*.06,object.width*.22,.07),.3,['#b4dfe6','#335765','#4c8594'],height+.08);
-  }
+  const models=replay?.input?.models || configuration?.models || [];
+  return robots.map(robot=>({...models.find(model=>model.id===robot.model_id),...robot}));
 }
 function doorRoomLabel(door,text) {
   const [x,y] = point(door.x,door.y);
@@ -1608,27 +1330,6 @@ function doorAtRoomLabel(position) {
   });
   ctx.restore();
   return hitLabel;
-}
-function drawElevatorEntrances(level,elevated) {
-  const snapshot = replay ? replay.snapshots[Number($('replaySlider').value)] : matchesCurrentMapRun() ? state : null;
-  const docked = new Set((snapshot?.elevators || []).filter(lift=>lift.floor_id===level.id).map(lift=>lift.id));
-  for (const entrance of level.objects) {
-    if (entrance.kind!=='elevator') continue;
-    const wall=level.objects.find(object=>object.id===entrance.wall_id);
-    if (entrance.wall_id && !wall) continue;
-    const footprint=wall ? {...entrance,height:Math.max(.32,entrance.height)} : entrance;
-    const height=elevated ? (wall ? objectHeight(wall) : .02) : 0;
-    const id=entrance.lift_id || entrance.shaft_id?.trim() || entrance.id;
-    const present=docked.has(id);
-    ctx.save();
-    if (present) {
-      ctx.shadowColor='#a6ff00';
-      ctx.shadowBlur=15;
-    }
-    polygon(corners3(footprint,height),present?'#c8ff33':elevatorAccent,present?'#456515':wall?'#71421f':null);
-    ctx.restore();
-    if (!wall && !elevated && entrance.id===selected) rectangle(entrance,'#e34d43',true);
-  }
 }
 function wallElevatorAt(screenPosition,level) {
   return level.objects.find(object=>{
@@ -1684,60 +1385,7 @@ function depth(object,t) {
     Math.abs(Math.cos(angle-azimuth))*object.height)/2;
   return -t.sinAz*object.x + t.cosAz*object.y - extent;
 }
-draw = function() {
-  if(!raisedView){planDraw();return;}
-  if(!documentMap)return;
-  const f=floor(),t=transform();
-  ctx.fillStyle='#b5b6cb';ctx.fillRect(0,0,canvas.width,canvas.height);
-  $('floorArea').textContent=`${f.width.toFixed(1)} × ${f.height.toFixed(1)} m · ${(f.width*f.height).toFixed(1)} m²`;
-  const slab={x:0,y:0,width:f.width,height:f.height,rotation:0};
-  if(f.background){
-    polygon(corners3({...slab,x:.3,y:-.35},-.12),'#777f9560');
-    block(slab,.15,['#d8e1e2','#a4b4b9','#b9c9cc'],-.15);
-  }
-  if(f.background) {
-    if(backgroundUrl!==f.background.data){backgroundUrl=f.background.data;backgroundImage=new Image();backgroundImage.onload=draw;backgroundImage.src=backgroundUrl;}
-    if(backgroundImage?.complete&&backgroundImage.naturalWidth){const [x,y]=point(f.background.x,f.background.y);ctx.save();ctx.globalAlpha=.35;ctx.transform(t.cosAz*t.scale,t.sinAz*t.sinEl*t.scale,-t.sinAz*t.scale,t.cosAz*t.sinEl*t.scale,x,y);const width=f.background.width_m;ctx.drawImage(backgroundImage,0,0,width,width*backgroundImage.height/backgroundImage.width);ctx.restore();}
-  }
-  if(f.background){
-  ctx.strokeStyle='#bdccce80';ctx.lineWidth=.5;
-  for(let x=-f.width/2;x<=f.width/2;x+=1){ctx.beginPath();ctx.moveTo(...point(x,-f.height/2));ctx.lineTo(...point(x,f.height/2));ctx.stroke();}
-  for(let y=-f.height/2;y<=f.height/2;y+=1){ctx.beginPath();ctx.moveTo(...point(-f.width/2,y));ctx.lineTo(...point(f.width/2,y));ctx.stroke();}
-  }
-  for(const object of f.objects.filter(o=>!['wall','bed','furniture','door','elevator'].includes(o.kind))) {
-    const colors={forbidden:'#d77e7e66',one_way:'#d4bc6d77',single_lane:'#9aa9d888',service:'#43ad83',parking:'#6d8fb7',waiting:'#c8ad5c',exit:'#6caeb566'};
-    polygon(corners3(object,.02),colors[object.kind]||'#5aa597');
-  }
-  for(const route of preview.filter(r=>r.floor_id===f.id&&r.path.length)){ctx.strokeStyle='#278b70';ctx.lineWidth=2;ctx.beginPath();route.path.forEach((p,i)=>i?ctx.lineTo(...point(...p)):ctx.moveTo(...point(...p)));ctx.stroke();}
-  const geometry=compiled.find(c=>c.id===f.id)?.rectangles||f.objects.filter(o=>['wall','bed','furniture'].includes(o.kind));
-  const solids=geometry.map(o=>({...o}));
-  // Moving walls show their current pose immediately while a compile is pending.
-  const moving=dragging?.object||buildingGesture?.object;
-  if(moving && ['wall','bed','furniture'].includes(moving.kind)){
-    for(let i=solids.length-1;i>=0;i--)if(solids[i].id===moving.id)solids.splice(i,1);
-    solids.push(moving);
-  }
-  solids.sort((a,b)=>depth(b,t)-depth(a,t));
-  for(const object of solids) {
-    const shadow=corners3({...object,x:object.x+.25,y:object.y-.4},.01);polygon(shadow,'#566e7525');
-    raisedObject(object);
-  }
-  const namedBeds = bedsWithServiceNames(f);
-  for(const object of f.objects.filter(o=>(o.kind==='bed'&&!namedBeds.has(o.id))||o.asset==='nurse_station'||o.kind==='service')){const p=project3(object.x,object.y,object.kind==='service'?.1:objectHeight(object)+.6);ctx.fillStyle='#25424f';ctx.font='13px sans-serif';ctx.textAlign='center';ctx.fillText(object.name||labels[object.kind],p[0],p[1]-5);}
-  drawElevatorEntrances(f,true);
-  drawFleet(f);
-  const object=f.objects.find(o=>o.id===selected);
-  if(object&&!replay&&(typeof workspaceAllowsEditing!=='function'||workspaceAllowsEditing())){polygon(corners3(object,0),null,'#ffb83b');if(!object.boundary_side){const controls=handles(object);for(const key of ['resize','rotate']){const [x,y]=point(...controls[key]);ctx.fillStyle='#fff6dd';ctx.strokeStyle='#b87717';ctx.beginPath();if(key==='rotate')ctx.arc(x,y,7,0,Math.PI*2);else ctx.rect(x-6,y-6,12,12);ctx.fill();ctx.stroke();}}}
-  if(ghostObject){ctx.globalAlpha=.65;raisedObject({x:snap(ghostObject.pos[0]),y:snap(ghostObject.pos[1]),width:ghostObject.item.width,height:ghostObject.item.height,rotation:0,kind:ghostObject.item.kind,asset:ghostObject.item.key});ctx.globalAlpha=1;}
-  if (buildingGesture?.kind==='wall' && buildingGesture.end) {
-    ctx.save();
-    ctx.strokeStyle='#137b64';ctx.lineWidth=3;ctx.setLineDash([7,4]);
-    ctx.beginPath();ctx.moveTo(...point(...buildingGesture.start));
-    ctx.lineTo(...point(...buildingGesture.end));ctx.stroke();
-    ctx.restore();
-  }
-  ctx.textAlign='left';
-};
+
 
 function drawFootprintPreview() {
   if (!['floor','room'].includes(buildingGesture?.kind) || !buildingGesture.end) return;
@@ -1777,11 +1425,10 @@ function drawFootprintPreview() {
 function drawModelingGuides() {
   syncObjectSelection();
   if (wallDoorTarget && (wallDoorTarget.level!==floor() ||
-    (wallDoorTarget.entryId ? !floor().objects.some(object=>object.id===wallDoorTarget.entryId) : !currentWallDoor()))) clearWallDoorTarget();
+    !currentWallDoor())) clearWallDoorTarget();
   const doorPreview = currentWallDoor()?.placement?.pose;
   if (doorPreview) {
-    const elevator=$('wallFixtureKind').value==='elevator';
-    polygon(footprintCorners(doorPreview).map(p=>point(...p)),elevator?(elevatorAccent+'99'):'#ffc16ba8','#9c5516');
+    polygon(footprintCorners(doorPreview).map(p=>point(...p)),'#ffc16ba8','#9c5516');
   }
   const report=wallReport(floor());
   const status=$('wallStatus');
@@ -1830,7 +1477,7 @@ function drawScaleBar(pixelsPerMeter) {
   const meters = (capacity >= 5*unit ? 5 : capacity >= 2*unit ? 2 : 1)*unit;
   const width = meters*pixelsPerMeter;
   const text = meters < 1 ? Math.round(meters*100)+' cm' : meters+' m';
-  const right = canvas.width-30, bottom = canvas.height-31;
+  const right = canvas.width-30, bottom = 50;
   const left = right-width;
   ctx.save();
   ctx.font = 'bold 15px sans-serif';
@@ -1849,145 +1496,127 @@ function drawScaleBar(pixelsPerMeter) {
 }
 
 function updateViewportHelp() {
-  $('viewportHelp').textContent = buildingOverview
-    ? '左键点击楼层进入单层。用 ＋／− 缩放，拖右上角旋转整栋楼。'
-    : buildMode==='pan' ? '移动画布已开启：按住左键拖动。点「结束移动」或按 Esc 返回编辑。'
-    : taskPicking ? (taskPicking==='room'?'左键点击病房门':'左键点选床位或服务点')+
+  $('viewportHelp').textContent=buildingOverview
+    ? '直接拖动地图旋转，滚轮缩放。点击楼层进入单层。'
+    : buildMode==='pan' ? '按住左键拖动平移，按 Esc 结束移动。'
+    : taskPicking ? (taskPicking==='room'?'点击病房门':'点击床位或服务点')+
       '，切换楼层可继续选择。已选 '+taskBeds.size+' 个。'
-    : typeof workspaceAllowsEditing==='function'&&!workspaceAllowsEditing() ? '地图为浏览模式。可切换楼层，使用缩放、旋转或移动画布查看。'
-    : '左键编辑物件。点「移动画布」后可拖动平移。';
+    : raisedView ? (workspaceAllowsEditing()?'拖动画布空白处旋转，拖动物件调整位置。也可按住右键旋转。':
+      '直接拖动地图旋转，滚轮缩放。')
+    : workspaceAllowsEditing()?'拖动物件调整位置，滚轮缩放。':'滚轮缩放，点击「移动画布」后拖动平移。';
 }
 
 function setBuildingOverview(enabled) {
-  buildingOverview = enabled;
-  hoveredLevel = null;
+  const entered=enabled&&!buildingOverview;
+  buildingOverview=enabled;
+  if (entered) Object.assign(buildingCamera,buildingCameraDefaults);
+  hoveredLevel=null;
   hideModelTooltip();
-  const button = $('buildingView');
-  button.textContent = enabled ? '返回单层' : '查看整栋楼';
-  button.setAttribute('aria-pressed',String(enabled));
-  for (const id of ['orbitCamera','cameraLeft','cameraRight']) $(id).hidden = !enabled && !raisedView;
-  $('cameraTop').hidden = enabled || !raisedView;
-  updateZoomLabel();
-  viewButton.hidden = enabled;
-  $('wallStatus').hidden = enabled;
-  updateBuildingSpin();
-  $('panCamera').hidden = enabled;
+  syncCameraControls();
+  $('wallStatus').hidden=enabled;
+  if (!enabled) canvas.title='';
   updateViewportHelp();
   renderFloorTabs();
   updateCanvasCursor();
 }
+$('buildingSpread').onclick=()=>{
+  buildingExpanded=!buildingExpanded;
+  syncCameraControls();
+  overviewScene ??= ZhongyiFloorplan.createScene(canvas,true);
+  overviewScene.expand(buildingExpanded,draw);
+};
 action('buildingView',()=>{
-  if (!documentMap || buildingGesture || dragging || catalogDrag || cameraDrag) return;
-  if (!buildingOverview) {
-    calibration = null;
-    setBuildMode('select');
-  }
-  setBuildingOverview(!buildingOverview);
+  if (!documentMap || buildingOverview || buildingGesture || dragging || catalogDrag || cameraDrag) return;
+  calibration=null;
+  setBuildMode('select');
+  raisedView=true;
+  setBuildingOverview(true);
   draw();
 });
 function overviewFloorAt([x,y]) {
-  return overviewTargets.find(target=>x>=target.left && x<=target.right &&
-    y>=target.top && y<=target.bottom)?.id || null;
+  const picked = overviewScene?.objectAt(x,y);
+  return documentMap.floors[(picked?.level ?? (picked ? 1 : 0))-1]?.id || null;
 }
+
+
 function drawBuilding() {
-  const levels = documentMap.floors;
-  const latest = visibleBedVitals();
-  const azimuth = buildingCamera.azimuth*radians, elevation = buildingCamera.elevation*radians;
-  const cosAz=Math.cos(azimuth),sinAz=Math.sin(azimuth);
-  const cosEl=Math.cos(elevation),sinEl=Math.sin(elevation);
-  const topInset=48, availableHeight=canvas.height-topInset-12;
-  const gap=Math.min(14,Math.max(6,availableHeight/levels.length*.07));
-  const gapTotal=gap*(levels.length-1);
-  const modelSpace=Math.max(1,availableHeight-gapTotal);
-  const labelSpace=Math.min(150,canvas.width*.3);
-  const bodyWidth=canvas.width-labelSpace-32;
-  const centerX=16+bodyWidth/2;
-  const floorSpans=levels.map(level=>Math.hypot(level.width,level.height));
-  const heights=levels.map(level=>level.objects.reduce(
-    (max,object)=>Math.max(max,objectHeight(object)+.4),1.9));
-  const fitEl=buildingCameraDefaults.elevation*radians;
-  const fitHeight=floorSpans.reduce((sum,span,index)=>
-    sum+span*Math.sin(fitEl)+(heights[index]+.15)*Math.cos(fitEl),0);
-  const baseScale=Math.min(bodyWidth/Math.max(...floorSpans),modelSpace/fitHeight);
-  const scale=buildingCamera.zoom*baseScale;
-  const slotHeights=levels.map((level,index)=>(
-    (level.width*Math.abs(sinAz)+level.height*Math.abs(cosAz))*sinEl+
-    (heights[index]+.15)*cosEl)*baseScale);
-  const stackHeight=slotHeights.reduce((sum,height)=>sum+height,0);
-  const slotFactor=Math.min(1,modelSpace/stackHeight);
-  let rowTop=topInset+(availableHeight-stackHeight*slotFactor-gapTotal)/2;
-  overviewTargets=[];
-  ctx.fillStyle='#b5b6cb';
-  ctx.fillRect(0,0,canvas.width,canvas.height);
-  for (let index=levels.length-1;index>=0;index--) {
-    const level=levels[index];
-    const rowHeight=slotHeights[index]*slotFactor;
-    const centerY=rowTop+rowHeight/2;
-    const maxHeight=heights[index];
-    const active=level.id===floor().id;
-    const hovered=level.id===hoveredLevel;
-    const t={scale,x:centerX,y:centerY+maxHeight*cosEl*scale/2,cosAz,sinAz,sinEl,cosEl};
-    frameProjection=t;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0,rowTop,bodyWidth+32,rowHeight);
-    ctx.clip();
-    try {
-      const slab={x:0,y:0,width:level.width,height:level.height,rotation:0};
-      block(slab,.15,hovered?['#bde0d9','#769f99','#94c2ba']:['#d8e1e2','#a4b4b9','#b9c9cc'],-.15);
-      const solids=compiled.find(entry=>entry.id===level.id)?.rectangles ||
-        level.objects.filter(object=>['wall','bed','furniture'].includes(object.kind));
-      [...solids].sort((a,b)=>(-sinAz*b.x+cosAz*b.y)-(-sinAz*a.x+cosAz*a.y)).forEach(raisedObject);
-      const results = bedVitalsOnFloor(level,latest);
-      drawBedVitals(level,results,true);
-      drawElevatorEntrances(level,true);
-      drawFleet(level,false);
-      if (active || hovered) polygon(corners3(slab,0),null,hovered?'#146759':'#2f6570');
-      const slabPoints=[...corners3(slab,-.15),...corners3(slab,maxHeight)];
-      const left=Math.max(0,Math.min(...slabPoints.map(point=>point[0]))-5);
-      const right=Math.min(bodyWidth+32,Math.max(...slabPoints.map(point=>point[0]))+5);
-      const top=Math.max(rowTop,Math.min(...slabPoints.map(point=>point[1]))-4);
-      const bottom=Math.min(rowTop+rowHeight,Math.max(...slabPoints.map(point=>point[1]))+4);
-      overviewTargets.push({id:level.id,left,right,top,bottom,level,projection:t,results});
-    } finally {ctx.restore();frameProjection=null;}
-    const labelX=canvas.width-labelSpace-8;
-    const labelHeight=Math.min(24,rowHeight*.9);
-    const labelTop=centerY-labelHeight/2;
-    ctx.fillStyle=hovered?'#146759':active?'#236c6b':'#f5faf9';
-    ctx.fillRect(labelX,labelTop,labelSpace,labelHeight);
-    ctx.fillStyle=active||hovered?'#fff':'#163b49';
-    ctx.font='600 '+Math.min(13,labelHeight*.65)+'px sans-serif';
-    ctx.textAlign='left';
-    ctx.textBaseline='middle';
-    ctx.fillText(level.name,labelX+6,centerY,labelSpace-12);
-    overviewTargets.push({id:level.id,left:labelX,right:labelX+labelSpace,
-      top:labelTop,bottom:labelTop+labelHeight});
-    rowTop += rowHeight+gap;
+  overviewScene ??= ZhongyiFloorplan.createScene(canvas,true);
+  overviewScene.resize();
+  const dispatchState=wardSceneDispatch(documentMap,replay || viewingCurrentRun()?state:null,selectedScanRobot());
+  const plans = wardSceneFloors(documentMap, sceneFleetOnFloor, dispatchState);
+  const view={is3D:true,yaw:buildingCamera.azimuth*Math.PI/180,zoom:buildingCamera.zoom,
+    tilt:Math.sin(buildingCamera.elevation*Math.PI/180),x:0,y:0,walls:'cutaway',dispatchState};
+  overviewScene.drawBuilding(plans,view,{},buildingExpanded?2:0);
+}
+
+function drawZhongyiPlan(level, projection) {
+  overviewScene ??= ZhongyiFloorplan.createScene(canvas,true);
+  overviewScene.resize();
+  const dispatchState=wardSceneDispatch(documentMap,replay || viewingCurrentRun()?state:null,selectedScanRobot());
+  const plan=wardSceneFloors(documentMap,sceneFleetOnFloor,dispatchState)
+    .find(item=>documentMap.floors[item.level-1]===level);
+  const previewRoutes=preview.filter(route=>route.floor_id===level.id&&route.path.length);
+  for (const route of previewRoutes) {
+    const asCell=([x,y])=>[plan.level,x+level.width/2,level.height/2-y];
+    dispatchState.robots.push({point:asCell(route.path[0]),job:true,
+      path:route.path.slice(1).map(position=>[asCell(position),null])});
   }
-  ctx.textBaseline='alphabetic';
-  refreshOverviewTooltip();
+  const project=(p,z=0)=>{
+    const [x,y]=project3(p.x-level.width/2,level.height/2-p.y,z,projection);
+    const wx=p.x-level.width/2, wy=level.height/2-p.y;
+    const away=-projection.sinAz*wx+projection.cosAz*wy;
+    return {x,y,depth:-away*projection.cosEl+z*projection.sinEl};
+  };
+  const selectedIds=new Set([...groupSelection,selected].filter(Boolean));
+  function drawUnderlay() {
+    const background=level.background;
+    if (!background) return;
+    if (backgroundUrl!==background.data) {
+      backgroundUrl=background.data;
+      backgroundImage=new Image();
+      backgroundImage.onload=draw;
+      backgroundImage.src=backgroundUrl;
+    }
+    if (!backgroundImage.complete || !backgroundImage.naturalWidth) return;
+    const [x,y]=point(background.x,background.y);
+    const width=background.width_m*projection.scale;
+    ctx.save();
+    ctx.globalAlpha=.45;
+    ctx.drawImage(backgroundImage,x,y,width,width*backgroundImage.naturalHeight/backgroundImage.naturalWidth);
+    ctx.restore();
+  }
+  overviewScene.draw(plan,{is3D:raisedView,walls:'cutaway',drawUnderlay,dispatchState},selectedIds,null,null,null,{},null,
+    {project,scale:projection.scale});
+  const object=level.objects.find(item=>item.id===selected);
+  if (object && !object.boundary_side && !replay && workspaceAllowsEditing()) {
+    const grips=handles(object);
+    overviewScene.drawSizeGrips([
+      {x:point(...grips.resize)[0],y:point(...grips.resize)[1]},
+      {x:point(...grips.rotate)[0],y:point(...grips.rotate)[1],height:true}
+    ]);
+  }
+  if (ghostObject && !replay && workspaceAllowsEditing()) {
+    const {pos,item}=ghostObject;
+    polygon(corners3({x:snap(pos[0]),y:snap(pos[1]),width:item.width,height:item.height,rotation:0},.03),
+      '#8dc6b988','#176e5c');
+  }
+  if (buildingGesture?.kind==='measure' || buildingGesture?.kind==='wall') {
+    ctx.save();
+    ctx.strokeStyle='#167364';
+    ctx.lineWidth=3;
+    ctx.setLineDash([8,5]);
+    ctx.beginPath();
+    ctx.moveTo(...point(...buildingGesture.start));
+    ctx.lineTo(...point(...buildingGesture.end));
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function refreshOverviewTooltip() {
-  const pointer=hoveredCanvasPointer;
-  if (pointer) {
-    const [x,y]=canvasPosition(pointer);
-    const target=overviewTargets.find(item=>item.results?.size &&
-      x>=item.left && x<=item.right && y>=item.top && y<=item.bottom);
-    if (target) {
-      const {level,projection,results}=target;
-      const bed=bedAtPointer(level,pointer,true,projection);
-      if (bed && results.has(bed.id)) {
-        showBedInspection(level,bed,results.get(bed.id),pointer);
-        return;
-      }
-    }
-  }
-  modelTooltip.hidden = true;
+  canvas.title = hoveredLevel ? documentMap.floors.find(level=>level.id===hoveredLevel)?.name || '' : '';
 }
 
-// Reuse the camera transform for all vertices and paths in a single frame.
-const drawWard = draw;
 function drawPerception(level) {
   if ((!replay && !viewingCurrentRun()) || !state?.perception) return;
   if (robotPerceptionView()) {
@@ -1998,18 +1627,6 @@ function drawPerception(level) {
         polygon(corners3({x,y,width:local.cell_size,height:local.cell_size},.04),color);
       }
     }
-    ctx.save();
-    const origin=project3(...scan.origin,.08);
-    for (const beam of scan.beams) {
-      const end=project3(...beam.end,.08);
-      ctx.beginPath();ctx.moveTo(...origin);ctx.lineTo(...end);
-      ctx.strokeStyle='#137e9673';ctx.lineWidth=1;ctx.stroke();
-      if (beam.kind!=='free') {
-        ctx.beginPath();ctx.arc(...end,2.6,0,Math.PI*2);
-        ctx.fillStyle=beam.kind==='solid'?'#185772':'#d45a1b';ctx.fill();
-      }
-    }
-    ctx.restore();
     return;
   }
   for (const object of state.road_closures||[]) {
@@ -2018,12 +1635,13 @@ function drawPerception(level) {
   for (const object of state.dynamic_obstacles||[]) {
     if (object.floor_id!==level.id) continue;
     const [x,y]=object.xy, [width,height,z]=object.size;
-    const colors=object.kind==='person'?['#ba73ae','#754066','#99547f']:['#ffa84c','#995214','#c77325'];
+    if(object.kind==='person'||object.kind==='cart') continue;
+    const colors=['#ffa84c','#995214','#c77325'];
     block({x,y,width,height},z,colors);
   }
 }
 function visibleBedVitals() {
-  return (replay || matchesCurrentMapRun()) ? latestVitals(state?.samples, state?.bed_revisions) : new Map();
+  return (replay || matchesCurrentMapRun()) ? latestVitals(state?.samples,state?.bed_revisions) : new Map();
 }
 function bedInspectionHeight(bed) {return objectHeight(bed)+.28;}
 function drawBedVitals(level,beds,elevated) {
@@ -2041,7 +1659,7 @@ function drawBedVitals(level,beds,elevated) {
     ctx.stroke();
     const [x,y] = project3(object.x,object.y,height);
     ctx.fillStyle=color;
-    const width = Math.max(34, ctx.measureText(label).width + 10);
+    const width = ctx.measureText(label).width+10;
     ctx.fillRect(x-width/2,y-8,width,16);
     ctx.fillStyle='#fff';
     ctx.fillText(label,x,y+4);
@@ -2065,17 +1683,18 @@ function drawTaskBedSelection(level) {
   }
 }
 draw = function() {
-  if (!documentMap) {drawWard();return;}
+  if (!documentMap) {ctx.clearRect(0,0,canvas.width,canvas.height);return;}
+  renderScanLegend(visibleScans(replay || viewingCurrentRun()?state:null,selectedScanRobot()));
   if (buildingOverview) {drawBuilding();return;}
   frameProjection = transform();
   try {
-    drawWard();
+    drawZhongyiPlan(floor(),frameProjection);
     drawPerception(floor());
     drawTaskBedSelection(floor());
     const results = bedVitalsOnFloor(floor(),visibleBedVitals());
     drawBedVitals(floor(),results,raisedView);
-    if (hoveredBed?.floorId===floor().id) refreshBedTooltipVitals(results.get(hoveredBed.bedId));
     drawModelingGuides();
+    drawShaftPlacement();
     drawDoorRoomLabels(floor());
     drawScaleBar(frameProjection.scale);
     drawFootprintPreview();

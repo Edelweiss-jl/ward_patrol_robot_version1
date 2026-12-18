@@ -1,60 +1,211 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><title>病区巡查</title>
-<style>body{margin:24px;background:#f2f5f7;color:#233542;font:16px system-ui}button,select,input{font:inherit;padding:8px;margin:4px}main{display:grid;grid-template-columns:2fr 1fr;gap:20px}canvas{width:100%;background:white;border-radius:12px}section{background:white;padding:16px;border-radius:12px}pre{white-space:pre-wrap;max-height:400px;overflow:auto}label{display:block}a{margin-right:12px}#status{padding:12px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #ddd}</style>
+
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/console.css">
+<link rel="stylesheet" href="/workbench.css">
 <body class="monitor">
-<header><h1>病区巡查简易监控</h1><a href="/beds?map_id=corridor&amp;version=1">床位管理</a><a href="/">返回巡查工作台</a></header><div id="status">连接中</div>
-<main><div><canvas id="map" width="1000" height="760"></canvas><section><h2>任务</h2><table><thead><tr><th>任务</th><th>床位</th><th>车辆</th><th>状态</th></tr></thead><tbody id="tasks"></tbody></table></section></div>
-<section><label>床位 <select id="bed"></select></label><button id="create">创建巡查任务</button><button id="sample">手动采样</button><div><button id="pause">暂停</button><button id="resume">继续</button><label>倍速 <select id="speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select></label></div><h2>导出</h2><a href="/api/csv/arrivals" download="arrivals.csv">到站</a><a href="/api/csv/vitals" download="vitals.csv">体征</a><a href="/api/csv/summary" download="summary.csv">任务汇总</a><a href="/api/csv/events" download="events.csv">事件</a><h2>事件时间线</h2><pre id="events"></pre></section></main>
+<header><div class="app-identity"><span class="app-mark" aria-hidden="true">巡</span><h1>简易监控</h1></div><a href="/#overview">返回巡查工作台</a></header><div id="status" role="status">连接中</div>
+<main><div><div class="monitor-map-stage">
+<canvas id="map" aria-label="病区三维地图"></canvas>
+<div class="map-view-tools">
+<div class="map-floor-controls" role="group" aria-label="楼层视图">
+<button id="monitorBuilding" type="button" aria-pressed="true">整栋</button>
+<div class="floor-tabs" id="monitorFloors"></div>
+<button id="monitorSpread" type="button" aria-pressed="false">分层展开</button>
+</div>
+<div class="camera-controls" role="group" aria-label="画布操作">
+<button id="monitorProjection" type="button">平面图</button>
+<button id="monitorTurn" type="button" aria-label="旋转 15 度">旋转</button>
+<button id="monitorIn" type="button" aria-label="放大">＋</button>
+<button id="monitorOut" type="button" aria-label="缩小">−</button>
+<button id="monitorReset" type="button">复位</button>
+</div>
+</div>
+</div><section><h2>任务</h2><table><thead><tr><th>任务</th><th>床位</th><th>车辆</th><th>状态</th></tr></thead><tbody id="tasks"></tbody></table></section></div>
+<section><h2>巡检操作</h2><div id="manualControls"><label>床位 <select id="bed"></select></label><button id="create">创建巡查任务</button><button id="sample">手动采样</button></div><div><button id="pause">暂停</button><button id="resume">继续</button><label>倍速 <select id="speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select></label></div>
+<p><a id="censusLink" href="/beds">床位管理</a> · <a href="/#tasks">巡检任务</a></p>
+<h2>导出</h2><a href="/api/csv/arrivals" download="arrivals.csv">到站</a><a href="/api/csv/vitals" download="vitals.csv">体征</a><a href="/api/csv/summary" download="summary.csv">任务汇总</a><a href="/api/csv/events" download="events.csv">事件</a><h2>事件时间线</h2><pre id="events"></pre></section></main>
 <script src="/vitals.js"></script>
+<script src="/zhongyi-floorplan.js"></script>
+<script src="/ward-map-scene.js"></script>
 <script>
-const $=id=>document.getElementById(id), ctx=$('map').getContext('2d');
+const $=id=>document.getElementById(id);
 let layout,state,bedUnderPointer;
 async function command(data){const response=await fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!response.ok)alert(await response.text());}
 $('create').onclick=()=>command({action:'create_task',bed:$('bed').value});
 $('sample').onclick=()=>command({action:'trigger_sample',bed:$('bed').value});
 $('pause').onclick=()=>command({action:'pause'});$('resume').onclick=()=>command({action:'resume'});
 $('speed').onchange=()=>command({action:'set_speed',speed:Number($('speed').value)});
-function point(x,y){return [500+x*48,380-y*48];}
 const mapCanvas=$('map');
+const {createScene,resetView,beginOrbit,dragOrbit}=ZhongyiFloorplan;
+const scene=createScene(mapCanvas);
+const view={is3D:true,walls:'cutaway'};
+let mapRequest, floorId='', expanded=false, orbit=null;
+function syncMapView() {
+  $('monitorBuilding').setAttribute('aria-pressed',String(!floorId));
+  $('monitorProjection').textContent=view.is3D?'平面图':'立体图';
+  $('monitorSpread').disabled=!!floorId || (layout?.floors.length??0)<2;
+  $('monitorSpread').setAttribute('aria-pressed',String(!floorId&&expanded));
+  $('monitorTurn').disabled=!view.is3D;
+  mapCanvas.style.cursor=orbit?'grabbing':view.is3D?'grab':'default';
+  for (const button of $('monitorFloors').children) {
+    button.setAttribute('aria-pressed',String(button.dataset.floor===floorId));
+  }
+}
+function resetMapView() {
+  resetView(view);
+  if (view.is3D) view.tilt=.56;
+  syncMapView();
+  draw();
+}
+function selectMapFloor(id) {
+  floorId=id;
+  if (!id) view.is3D=true;
+  resetMapView();
+}
+function mapHit(event) {
+  const bounds=mapCanvas.getBoundingClientRect();
+  return scene.objectAt(event.clientX-bounds.left,event.clientY-bounds.top);
+}
+resetView(view);
 function updateBedTitle(latest) {
   const result=latest.get(bedUnderPointer);
-  const title=result ? Object.values(bedInspectionDetails(result)).filter(Boolean).join('\n') : '';
-  if(mapCanvas.title!==title) mapCanvas.title=title;
+  mapCanvas.title=result ? Object.values(bedInspectionDetails(result)).filter(Boolean).join(' · ') : '';
 }
-mapCanvas.onpointermove=event=>{
-  if(!layout || !state) return;
-  const bounds=mapCanvas.getBoundingClientRect();
-  const px=(event.clientX-bounds.left)*mapCanvas.width/bounds.width;
-  const py=(event.clientY-bounds.top)*mapCanvas.height/bounds.height;
-  const latest=latestVitals(state.map_id ? null : state.samples, state.bed_revisions);
-  bedUnderPointer=layout.boxes.find(b=>{
-    if(!layout.stops.some(([id])=>id===b.name)) return false;
-    const [x,y]=point(b.x-b.sx/2,b.y+b.sy/2);
-    return px>=x && px<=x+b.sx*48 && py>=y && py<=y+b.sy*48;
-  })?.name;
-  updateBedTitle(latest);
+mapCanvas.onpointerdown=event=>{
+  if (!layout || !view.is3D || !event.isPrimary || event.button!==0) return;
+  orbit=beginOrbit(event,view);
+  bedUnderPointer=undefined;
+  mapCanvas.title='';
+  mapCanvas.setPointerCapture(event.pointerId);
+  syncMapView();
 };
-mapCanvas.onpointerleave=()=>{bedUnderPointer=undefined;mapCanvas.title='';};
-function draw(){
-  ctx.clearRect(0,0,1000,760);
-  const latest = latestVitals(state.map_id ? null : state.samples, state.bed_revisions);
-  updateBedTitle(latest);
-  for(const b of layout.boxes){
-    const [x,y]=point(b.x-b.sx/2,b.y+b.sy/2);
-    const result=latest.get(b.name);
-    ctx.fillStyle=result?.color || `rgb(${b.color.slice(0,3).map(v=>Math.round(v*255)).join(',')})`;
-    ctx.fillRect(x,y,b.sx*48,b.sy*48);
+mapCanvas.onpointermove=event=>{
+  if (orbit) {
+    const change=dragOrbit(orbit,event);
+    if (change) {Object.assign(view,change);draw();}
+    return;
   }
-  for(const [name,pos] of layout.stops){
-    const [x,y]=point(...pos),result=latest.get(name);
-    ctx.fillStyle=result?.color || '#263d50';ctx.font='14px sans-serif';
-    ctx.fillText(result ? `${name} ${result.label}` : name,x+5,y-5);
+  if (!layout || !state) return;
+  const object=mapHit(event);
+  const floor=layout.floors[(object?.level??0)-1];
+  bedUnderPointer=floor?.objects.find(item=>item.kind==='service'&&
+    (item.id===object.id||item.bed_id===object.id))?.id;
+  updateBedTitle(latestVitals(state.samples,state.bed_revisions));
+};
+function endMapOrbit(event) {
+  if (orbit?.pointer!==event.pointerId) return;
+  const tapped=event.type==='pointerup'&&!orbit.dragged;
+  orbit=null;
+  syncMapView();
+  if (tapped && !floorId && layout?.floors.length>1) {
+    const target=layout.floors[(mapHit(event)?.level??0)-1];
+    if (target) selectMapFloor(target.id);
   }
-  for(const r of state.robots){const [x,y]=point(...r.xy);ctx.strokeStyle=ctx.fillStyle=`rgb(${r.color.slice(0,3).map(v=>Math.round(v*255)).join(',')})`;ctx.beginPath();ctx.moveTo(x,y);for(const pos of r.path)ctx.lineTo(...point(...pos));ctx.stroke();ctx.beginPath();ctx.arc(x,y,14,0,Math.PI*2);ctx.fill();ctx.fillText(r.id+' '+r.status,x+18,y);}
 }
-fetch('/api/layout').then(r=>r.json()).then(data=>{layout=data;for(const [bed] of layout.stops){const option=document.createElement('option');option.value=option.textContent=bed;$('bed').append(option);}const stream=new EventSource('/api/stream');stream.onmessage=event=>{const next=JSON.parse(event.data);if(!next.robots)return;state=next;$('status').textContent=state.started
-  ? (state.paused?'巡查已暂停':'巡查进行中')+' · 已运行 '+Math.floor(state.elapsed)+' 秒 · MQTT '+(state.mqtt?'已连接':'未连接')
-  : '巡查未开始。创建任务后开始计时。';$('tasks').replaceChildren();for(const task of state.tasks){const row=document.createElement('tr');for(const value of [task.task_id,task.bed_id,task.robot_id||'待分配',task.status]){const cell=document.createElement('td');cell.textContent=value;row.append(cell);}$('tasks').append(row);}$('events').textContent=state.events.slice(-80).map(e=>`${e.event_id} | 步 ${e.step} | ${e.event} | ${e.task_id||''} ${e.sample_id||''} ${e.reason} ${e.payload?.vitals?JSON.stringify(e.payload.vitals):''}`).join('\n');draw();};stream.onerror=()=>{$('status').textContent='连接中断，正在重连';};});
+mapCanvas.onpointerup=mapCanvas.onpointercancel=endMapOrbit;
+mapCanvas.addEventListener('lostpointercapture',endMapOrbit);
+mapCanvas.onpointerleave=()=>{bedUnderPointer=undefined;mapCanvas.title='';};
+function zoomMap(factor) {
+  view.zoom=Math.max(.55,Math.min(2.5,view.zoom*factor));
+  draw();
+}
+mapCanvas.addEventListener('wheel',event=>{
+  if (!layout || orbit || event.ctrlKey) return;
+  event.preventDefault();
+  zoomMap(event.deltaY<0?1.1:1/1.1);
+},{passive:false});
+function draw() {
+  if (!layout || !state || !mapCanvas.clientWidth || !mapCanvas.clientHeight) return;
+  const levels=new Map(layout.floors.map((item,index)=>[item.id,index+1]));
+  const dispatchState=wardSceneDispatch(layout,state);
+  const plans=wardSceneFloors(layout,level=>state.robots.filter(robot=>
+    (robot.floor_id??layout.floors[0].id)===level.id),dispatchState);
+  const plan=plans[levels.get(floorId)-1];
+  scene.resize();
+  const renderView={...view,dispatchState};
+  if (plan || plans.length===1) scene.draw(plan||plans[0],renderView,new Set());
+  else scene.drawBuilding(plans,renderView,{},expanded?2:0);
+  updateBedTitle(latestVitals(state.samples,state.bed_revisions));
+}
+async function loadMap(key) {
+  const response=await fetch('/api/maps/current',{cache:'no-store'});
+  if (!response.ok) throw Error('当前运行地图不可用。');
+  const map=await response.json();
+  if (key!==mapRequest) return;
+  if (!map.floors?.length) {
+    layout=null;
+    $('bed').replaceChildren();
+    scene.resize();
+    return;
+  }
+  layout=map;
+  $('monitorFloors').replaceChildren(...map.floors.map((floor,index)=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.floor=floor.id;
+    button.textContent=(index+1)+'F';
+    button.setAttribute('aria-label',floor.name);
+    button.onclick=()=>selectMapFloor(floor.id);
+    return button;
+  }));
+  floorId='';
+  expanded=false;
+  view.is3D=true;
+  resetMapView();
+  $('bed').replaceChildren(...map.floors.flatMap(floor=>floor.objects
+    .filter(item=>item.kind==='service').map(item=>new Option(item.name||item.id,item.id))));
+  const mapId=state.map_id || 'corridor';
+  const query=new URLSearchParams({map_id:mapId,version:state.map_version||1});
+  $('censusLink').href=state.engine==='zhongyi' && !state.map_id?'/beds':'/beds?'+query;
+  draw();
+}
+$('monitorBuilding').onclick=()=>selectMapFloor('');
+$('monitorSpread').onclick=()=>{expanded=!expanded;syncMapView();scene.expand(expanded,draw);};
+$('monitorProjection').onclick=()=>{
+  if (!layout) return;
+  view.is3D=!view.is3D;
+  if (!view.is3D&&!floorId) floorId=layout.floors[0].id;
+  resetMapView();
+};
+$('monitorTurn').onclick=()=>{view.yaw+=Math.PI/12;draw();};
+$('monitorIn').onclick=()=>zoomMap(1.2);
+$('monitorOut').onclick=()=>zoomMap(1/1.2);
+$('monitorReset').onclick=resetMapView;
+new ResizeObserver(draw).observe(mapCanvas);
+const stream=new EventSource('/api/stream');
+stream.onmessage=event=>{
+  const next=JSON.parse(event.data);
+  if (!next.robots) return;
+  state=next;
+  const native=state.engine==='zhongyi';
+  $('manualControls').hidden=native;
+  $('speed').options[0].disabled=native;
+  for (const id of ['speed','pause','resume']) $(id).disabled=!state.run_id || !!state.ended;
+  $('status').textContent=state.error || (state.started
+    ? (state.paused?'巡查已暂停':'巡查进行中')+' · 已运行 '+Math.floor(state.elapsed)+' 秒 · MQTT '+(state.mqtt?'已连接':'未连接')
+    : '巡查未开始。创建任务后开始计时。');
+  const key=JSON.stringify([state.run_id,state.map_id,state.map_version]);
+  if (key!==mapRequest) {
+    mapRequest=key;
+    layout=null;
+    loadMap(key).catch(error=>{
+      if (mapRequest!==key) return;
+      $('status').textContent=error.message;
+      mapRequest=undefined;
+    });
+  }
+  $('tasks').replaceChildren(...(state.tasks||[]).map(task=>{
+    const row=document.createElement('tr');
+    for (const value of [task.task_id,task.bed_id,task.robot_id||'待分配',task.status]) {
+      row.insertCell().textContent=value;
+    }
+    return row;
+  }));
+  $('events').textContent=(state.events||[]).slice(-80).map(e=>
+    `${e.event_id} | 步 ${e.step} | ${e.event} | ${e.task_id||''} ${e.sample_id||''} ${e.reason||''}`).join('\n');
+  draw();
+};
+stream.onerror=()=>{$('status').textContent='连接中断，正在重连';};
 </script></html>

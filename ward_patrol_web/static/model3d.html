@@ -6,7 +6,7 @@
 <title>3D 场景预览 · 病区巡查工作台</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#eef2f5;color:#233747;font:14px 'Segoe UI',sans-serif}
+body{display:flex;flex-direction:column;height:100dvh;margin:0;background:#eef2f5;color:#233747;font:14px 'Segoe UI',sans-serif}
 header{background:#153b4b;color:white;padding:12px 22px;display:flex;gap:16px;align-items:center}
 header h1{font-size:18px;margin:0}
 header a{color:white}
@@ -15,8 +15,8 @@ header a{color:white}
 button,select,input{font:inherit;padding:6px 10px;border:1px solid #bccbd1;border-radius:5px;background:white}
 button{cursor:pointer}button:hover{background:#e2f1ef}
 button.primary{background:#167364;color:white;border-color:#167364}
-#stage{position:absolute;top:64px;left:0;right:0;bottom:0}
-#stage canvas{display:block}
+#stage{position:relative;flex:1;min-height:0}
+#stage canvas{display:block;position:absolute;inset:0}
 #hint{position:absolute;left:16px;bottom:14px;background:#fffffff0;border:1px solid #d6e2e5;border-radius:6px;padding:7px 10px;font-size:12px;color:#51676f;max-width:340px}
 #notice{position:absolute;right:16px;top:16px;background:#fff8dd;border:1px solid #e8ce78;border-radius:6px;padding:9px 12px;font-size:13px;color:#654816;max-width:300px;white-space:pre-wrap}
 #notice:empty{display:none}

@@ -1,12 +1,11 @@
 """Versioned elevator landings, route search, and fixed-step admission state."""
 from dataclasses import dataclass, field
-from heapq import heappop, heappush
-from itertools import count
 import json
 import math
 
 from ward_patrol.maps.elevators import DEFAULT_ELEVATOR_CAPACITY
-from ward_patrol.maps.geometry import Planner
+from ward_patrol.maps.geometry import Planner, fits_opening
+from ward_patrol.maps.route_search import search
 from ward_patrol.simulation.dual_robot_demo import DT
 
 
@@ -98,7 +97,7 @@ def build_elevators(floors, catalog=None):
             pieces = [by_id.get(landing.get(key)) for key in ('entrance_id','waiting_id','exit_id')]
             if any(piece is None for piece in pieces):
                 continue
-            entrance = dict(pieces[0],service_floors=lift.get('legacy_connections',{}).get(floor_id,[])
+            entrance = dict(pieces[0],shaft=lift.get('shaft'),service_floors=lift.get('legacy_connections',{}).get(floor_id,[])
                             if 'legacy_connections' in lift else list(lift['served_floors']))
             shafts.setdefault(identity,{})[floor_id] = Landing(entrance,pieces[1],pieces[2])
     for floor_id, floor in floors.items():
@@ -136,9 +135,7 @@ def cross_floor_route(elevators, levels, planners, model, origin, start, destina
             continue
         for floor, landing in lift.landings.items():
             entry = landing.entrance
-            if entry.get('models') and model['id'] not in entry['models']:
-                continue
-            if entry['width'] + 1e-9 < model['width'] + 2*model['margin']:
+            if not fits_opening(model, entry, entry.get('shaft')):
                 continue
             planner = planners[floor]
             wait = xy(landing.waiting)
@@ -159,15 +156,7 @@ def cross_floor_route(elevators, levels, planners, model, origin, start, destina
             nodes[floor,'exit',lift.identity] = clearance[-1]
             passages[lift.identity,floor] = tuple(clearance)
 
-    order = count()
-    best = {source:(0,0.)}
-    queue = [(best[source],next(order),source,(),0,0.,0.)]
-    while queue:
-        rank,_,node,actions,rides,cost,distance = heappop(queue)
-        if rank != best[node]:
-            continue
-        if node == target:
-            return cost, distance, actions
+    def neighbors(node):
         floor, kind, identity = node
         edges = []
         for candidate, point in nodes.items():
@@ -193,13 +182,20 @@ def cross_floor_route(elevators, levels, planners, model, origin, start, destina
                 ride_time = 2*abs(levels[other]-levels[floor])+1
                 edges.append(((other,'exit',identity), wait+ride_time+length/model['speed'], length, ride))
         for candidate, seconds, meters, action in edges:
-            new_cost = cost+seconds
-            new_rides = rides+isinstance(action,Ride)
-            rank = (new_cost,new_rides) if fastest else (new_rides,new_cost)
-            if rank < best.get(candidate,(math.inf,math.inf)):
-                best[candidate] = rank
-                heappush(queue,(rank,next(order),candidate,(*actions,action),new_rides,new_cost,distance+meters))
-    return None
+            ride = int(isinstance(action, Ride))
+            weight = (seconds, ride) if fastest else (ride, seconds)
+            yield candidate, weight, (meters, action)
+
+    def add_cost(left, right):
+        return left[0]+right[0], left[1]+right[1]
+
+    result = search([(source, (0, 0))], lambda node: node == target, neighbors,
+                    lambda node: (0, 0), add_cost)
+    if result is None:
+        return None
+    _, rank, steps = result
+    cost = rank[0] if fastest else rank[1]
+    return cost, sum(meters for meters, _ in steps), tuple(action for _, action in steps)
 
 
 class ElevatorExecution:

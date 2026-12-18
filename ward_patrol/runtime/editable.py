@@ -42,6 +42,9 @@ def validate_parking_assignments(instances):
         raise ValueError('车辆实例必须是列表')
     assigned = {}
     for vehicle in instances:
+        threshold = vehicle.get('parking_charge_percent',50)
+        if type(threshold) not in (int,float) or not 0 <= threshold <= 100:
+            raise ValueError('停车充电阈值须在 0 至 100% 之间')
         parking = vehicle.get('parking_id')
         if not parking:
             continue
@@ -72,6 +75,17 @@ def validate_models(models):
         if not isinstance(model.get('capabilities'), list) or not isinstance(model.get('sensors'), dict):
             raise ValueError('型号必须包含能力列表和传感器配置')
         sensor_settings(model['sensors'])
+        appearance = model.get('appearance')
+        if appearance is not None:
+            if (not isinstance(appearance, dict)
+                    or appearance.get('body') not in ('compact','mast','utility')):
+                raise ValueError('车身外观类型无效')
+            height, color = appearance.get('height'), appearance.get('color')
+            if type(height) not in (int,float) or not math.isfinite(height) or not .2 <= height <= 2:
+                raise ValueError('外观总高须在 0.2 至 2 米之间')
+            if not isinstance(color, str) or len(color)!=7 or color[0]!='#' or any(
+                    symbol not in '0123456789abcdefABCDEF' for symbol in color[1:]):
+                raise ValueError('车身颜色必须是十六进制颜色')
 
 
 def validate_setup(document, models, instances):
@@ -721,11 +735,16 @@ class EditableRuntime(ChargingExecution, ParkingExecution, FloorCoverage, Elevat
         state['blockage_reports']=deepcopy(self.observed_blockages)
         for robot, actual in zip(state['robots'], self.robots):
             instance=self.robot_instances[robot['id']]
+            model=self.models[instance['model_id']]
+            robot.update(appearance=model.get('appearance'),width=model['width'],length=model['length'])
             charge, reserve = self.available_battery(actual)
             robot.update(battery_percent=round(charge,2),safety_battery_percent=reserve)
             job = self.charge_jobs.get(robot['id'])
+            robot['charge_wait'] = self.charge_waits.get(robot['id'])
             if job:
-                robot['charger'] = dict(floor_id=job['dock'][0], id=job['dock'][1], phase=job['phase'])
+                dock = job['dock']
+                robot['charger'] = dict(floor_id=dock[0], id=dock[1], phase=job['phase'],
+                                        number=self.chargers[dock]['charger']['number'], target=job.get('target'))
             robot.update(floor_id=self.robot_floors[robot['id']],model_id=instance['model_id'],yaw=self.headings[robot['id']],speed=self.velocities[robot['id']])
             robot.update(self.robot_parking_snapshot(robot['id']))
             request = self.elevator_requests.get(robot['id'])

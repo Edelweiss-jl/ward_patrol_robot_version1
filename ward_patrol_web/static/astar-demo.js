@@ -191,6 +191,12 @@
       .map(instance => ({...instance, xy:instance.pose?.slice(0,2)})))
       .filter(item => models.has(item.model_id) && map.floors.some(level => level.id === item.floor_id)
         && Array.isArray(item.xy) && item.xy.length === 2 && item.xy.every(Number.isFinite));
+    if (!live && !robots.length && models.size) {
+      const model = configuration.models[0];
+      robots = map.floors.flatMap(level=>level.objects.filter(o=>o.kind==='parking'&&!o.charger).map(o=>({
+        id:'演示 · '+model.name+' · '+level.id+' / '+o.id, model_id:model.id, floor_id:level.id, xy:[o.x,o.y]
+      })));
+    }
     robotSelect.replaceChildren(...robots.map(item => new Option(
       item.id + ' · ' + (map.floors.find(level => level.id === item.floor_id).name || item.floor_id), item.id)));
     robotSelect.disabled = !robots.length;

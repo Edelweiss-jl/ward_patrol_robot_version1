@@ -1,15 +1,9 @@
 """两个复杂病区共用的独立仿真代码，不导入或修改原始 demo。"""
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass, field
 import heapq
-import json
 import math
-from pathlib import Path
-import struct
-import time
-import zlib
 
 import pybullet as p
 
@@ -385,67 +379,3 @@ class Simulation:
                     visited=len(self.events), beds=len(self.ward.stops),
                     simulated_seconds=round(self.elapsed, 2), distance_m=round(self.distance, 2),
                     replans=self.replans, arrivals=self.events)
-
-    def screenshot(self, path):
-        width, height = 1280, 900
-        view = p.computeViewMatrixFromYawPitchRoll([0, 0, 0], 26 if self.ward.kind == "ring" else 22, 0, -68, 0, 2)
-        proj = p.computeProjectionMatrixFOV(55, width / height, .1, 100)
-        pixels = p.getCameraImage(width, height, view, proj, renderer=p.ER_TINY_RENDERER)[2]
-        raw = pixels.tobytes() if hasattr(pixels, 'tobytes') else bytes(pixels)
-        # 将相机的 RGBA 像素编码成 PNG；每行开头的 0 表示不使用行滤波。
-        rows = b''.join(b'\x00' + raw[y * width * 4:(y + 1) * width * 4] for y in range(height))
-        def chunk(tag, data):
-            return struct.pack('!I', len(data)) + tag + data + struct.pack('!I', zlib.crc32(tag + data) & 0xffffffff)
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', width, height, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
-
-
-def main(kind):
-    parser = argparse.ArgumentParser(description="Complex ward patrol with A* and dynamic obstacles")
-    parser.add_argument('--headless', action='store_true', help='Run without GUI, stop on completion or timeout')
-    parser.add_argument('--seconds', type=float, default=240, help='Headless simulation time limit')
-    parser.add_argument('--screenshot', help='Save a PNG of the initial scene')
-    parser.add_argument('--report', help='Save arrival events and statistics as JSON')
-    args = parser.parse_args()
-    if args.seconds <= 0:
-        parser.error('--seconds must be positive')
-    sim = Simulation(Ward(kind), not args.headless)
-    try:
-        sim.replan()
-        if args.screenshot:
-            sim.screenshot(args.screenshot)
-        print('O: add obstacle | C: clear | R: replan | SPACE: pause | V: camera | ESC: exit')
-        print('A* simulation; kinematic movement; no PPO / MQTT integration.')
-        # 无窗口模式按仿真时间运行；有窗口模式还处理按键并控制显示节奏。
-        while p.isConnected():
-            if args.headless and (sim.done or sim.elapsed >= args.seconds):
-                break
-            if not args.headless:
-                keys = p.getKeyboardEvents()
-                def pressed(key):
-                    return keys.get(key, 0) & p.KEY_WAS_TRIGGERED
-                if pressed(27):
-                    break
-                for key, action in (('o', sim.add_obstacle), ('c', sim.clear_obstacles), ('r', sim.replan), ('v', sim.camera)):
-                    if pressed(ord(key)) or pressed(ord(key.upper())):
-                        action()
-                if pressed(32):
-                    sim.paused = not sim.paused
-                status = 'COMPLETE' if sim.done else 'PAUSED' if sim.paused else sim.ward.stops[sim.index][0]
-                sim.status_id = p.addUserDebugText(f'{kind.upper()}  {len(sim.events)}/{len(sim.ward.stops)}  {status}  |  O C R SPACE V ESC',
-                                                  [-sim.ward.hx, -sim.ward.hy - .7, .1], [.12, .20, .26], 1.3,
-                                                  replaceItemUniqueId=sim.status_id)
-            sim.tick()
-            if not args.headless:
-                time.sleep(DT)
-        report = sim.report()
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        if args.report:
-            Path(args.report).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-        return 0 if not args.headless or sim.done else 1
-    except KeyboardInterrupt:
-        return 130
-    finally:
-        # 正常结束或发生异常时，都释放本次仿真的连接。
-        p.disconnect(sim.client)

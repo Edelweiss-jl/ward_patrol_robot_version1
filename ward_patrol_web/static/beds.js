@@ -390,7 +390,8 @@ document.addEventListener('visibilitychange', loadHistory);
 
 async function initialize() {
   const query = new URLSearchParams(location.search);
-  maps = await api('/api/maps');
+  const [versions, capabilities] = await Promise.all([api('/api/maps'),api('/api/capabilities')]);
+  maps = versions.filter(map=>!map.template || capabilities.engine==='editable');
   for (const map of maps.sort((a, b) => (a.display_name || a.name).localeCompare(b.display_name || b.name, 'zh-CN')
     || b.version - a.version)) {
     mapSelect.add(new Option(`${map.display_name || map.name} · v${map.version}`,

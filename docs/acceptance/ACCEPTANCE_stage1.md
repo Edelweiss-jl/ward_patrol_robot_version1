@@ -40,13 +40,7 @@
 .\venv\Scripts\python.exe -m tools.verify_stage1
 ```
 
-实际 MQTT 测试覆盖暂停积压回执、重复请求、重复回执、一次完成、HTTP/SSE、Web 发任务、命令行双床任务和 1 倍/2 倍步数测量。额外核心测试覆盖旧尝试迟到回执、重复取消和手动采样。
-
-只运行命令行时，先启动 broker 和体征服务。命令行默认从 `outputs/runs/beds.json` 读取床位资料，也可用 `--output` 指定资料和运行记录目录。
-
-```powershell
-.\venv\Scripts\python.exe -m ward_patrol.runtime.cli --beds N1-1 S3-2
-```
+实际 MQTT 测试覆盖暂停积压回执、重复请求、重复回执、一次完成、HTTP/SSE、Web 发任务和 1 倍/2 倍步数测量。额外核心测试覆盖旧尝试迟到回执、重复取消和手动采样。
 
 ## 记录位置
 
@@ -55,7 +49,7 @@
 - commands.jsonl 保存成功应用的输入和实际生效步，events.jsonl 保存有序事件及原因。
 - snapshots.jsonl 每六步保存一份快照，正常停止另写 snapshot.json。
 - outputs/vitals/samples.jsonl 保存 sample_id 对应的采样结果，服务重启继续复用。
-- outputs/stage1_acceptance/result.json 保存自动验证结果，broker.log、service.log、web.log、cli.log 保存相关日志。该目录 runs 子目录保存核心联调记录。
+- outputs/stage1_acceptance/result.json 保存自动验证结果，broker.log、service.log、web.log 保存相关日志。该目录 runs 子目录保存核心联调记录。
 - CSV 由浏览器下载到用户选择的目录。
 
 ## 实现范围与取舍
