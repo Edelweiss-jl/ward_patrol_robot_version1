@@ -1,3 +1,2 @@
+-r requirements_workbench.txt
 pybullet==3.2.7
-paho-mqtt==2.2.0
-amqtt==0.12.2

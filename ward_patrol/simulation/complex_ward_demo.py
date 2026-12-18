@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import heapq
 import math
 
-import pybullet as p
+from ward_patrol.simulation.physics import bullet as p
 
 # 长度和速度使用米、米/秒；规划时额外留出安全距离。
 RADIUS = 0.28

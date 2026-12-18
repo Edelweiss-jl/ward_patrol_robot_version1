@@ -8,6 +8,18 @@
 
 ## 快速启动
 
+### Windows 一键安装和启动
+
+1. 电脑上需要有 **64 位 Python 3.10 或更高版本**，推荐 [Python 3.10 x64](https://www.python.org/downloads/windows/)。安装时勾选「Add Python to PATH」。已有可用 Python 的同学可以跳过这一步。
+2. 克隆完整仓库，或在 GitHub 选择「Code → Download ZIP」后解压。进入包含本 README 的文件夹，双击 **[一键启动.bat](一键启动.bat)**。请保留脚本和其他项目文件的相对位置。
+3. 首次启动请保持联网。脚本会在项目内创建或复用 `venv`，安装[工作台依赖](requirements/requirements_workbench.txt)，启动服务并打开默认浏览器。看到工作台后，按[第一次巡查](#第一次巡查)完成一次床旁巡检。
+
+**日常使用**时直接双击同一个文件。依赖版本符合要求时会跳过安装。请保持启动窗口开启，按 `Ctrl+C` 停止服务。关闭浏览器后再次双击，可以重新打开本次运行。更新代码后先停止旧服务，再双击启动。
+
+脚本使用 `zhongyi` 引擎和 `--no-mqtt` 本地采样，数据保存在 `outputs/`。默认打开 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。若端口已被占用，脚本会自动选择空闲端口，请以窗口打印的地址为准。若已有手动启动的服务在使用同一份数据，请先关闭它。
+
+一键安装支持地图编辑、三维预览、车队调度、床旁采样和历史回放。需要 `editable` 引擎或 PyBullet 图形窗口时，另按下方完整安装步骤补装物理仿真依赖。底图识别、IFC 和训练环境见[可选依赖](#可选依赖)。
+
 ### 准备环境
 
 | 项目 | 建议配置 |
@@ -17,9 +29,9 @@
 | 浏览器 | Chrome 或 Edge，三维视图需要 WebGL |
 | 本地端口 | Web 默认使用 `127.0.0.1:8000`。下面的首次启动命令不占用 MQTT 端口 |
 
-### 克隆并安装
+### 手动安装完整 Web 环境
 
-在准备存放项目的目录打开 PowerShell，依次运行以下命令。如果已经克隆过，直接进入仓库根目录，从创建虚拟环境开始。
+在准备存放项目的目录打开 PowerShell，依次运行以下命令。如果已经克隆过，直接进入仓库根目录。若已通过一键脚本创建 `venv`，可直接从升级 pip 的命令开始。
 
 ```powershell
 git clone https://github.com/Edelweiss-jl/ward_patrol_robot_version1.git
@@ -190,12 +202,14 @@ python3.10 -m venv venv
 - 默认数据目录为 `outputs/`。地图版本在 `maps/`，车队与任务分别保存在 `editor_config.json`、`editor_tasks.json`，床位登记保存在 `bed_census.json`，运行快照和事件位于 `runs/`。
 - 地图编号、楼层和物理床位标识相同的版本共享床位登记。仅导入地图 JSON 不会一同导入入住资料、任务或历史运行。
 - Git 忽略虚拟环境、`.env` 和运行数据。队友新克隆后会看到内置模板。共享自建地图时，使用「导出地图」把 JSON 交给队友，再在「病区地图」中导入并保存。需要保留全部记录时，先停止服务，再备份整个 `outputs/` 或 `--workspace` 指定的目录。
-- 更新代码前先保存自己的修改。在仓库根目录运行 `git pull --ff-only`，若依赖清单有变化，再执行对应的安装命令并重启。
+- 更新代码前先保存自己的修改并停止服务。在仓库根目录运行 `git pull --ff-only`，再双击「一键启动.bat」。如果可选依赖有变化，另执行对应的安装命令。
 
 ## 常见问题
 
 | 现象 | 处理方法 |
 | --- | --- |
+| 双击后提示虚拟环境不可用 | 先关闭服务，确认已安装 64 位 Python 3.10 或更高版本。把项目里的 `venv` 改名为 `venv_backup`，重新双击即可创建新环境。保留 `outputs` 中的地图和巡查记录 |
+| 首次安装中断或报网络错误 | 查看窗口中的 pip 错误，检查网络和软件源后再双击。若浏览器未自动打开，可复制终端输出的完整地址访问 |
 | `py -3.10` 找不到解释器 | 运行 `py -0p` 查看已安装版本，或使用 Python 3.10 解释器的完整路径执行 `-m venv venv` |
 | `Building wheel for pybullet` 耗时较长，或提示缺少 Microsoft Visual C++ | 没有匹配的预编译包时，pip 会从源码编译。Windows 下若提示缺少编译器，安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」组件和 Windows SDK，重新打开终端再执行安装 |
 | `No module named ward_patrol_web` 或找不到依赖 | 确认当前目录能看到 `ward_patrol_web/`，安装与启动均使用 `.\venv\Scripts\python.exe`。使用 `-m ward_patrol_web.server`，模块名末尾不要加 `.py` |

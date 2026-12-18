@@ -9,7 +9,7 @@ import json
 import math
 from pathlib import Path
 
-import pybullet as p
+from ward_patrol.simulation.physics import bullet as p
 
 from ward_patrol.simulation.complex_ward_demo import (
     Box, DT, MARGIN, RADIUS, Simulation, Ward, box_body, cylinder,

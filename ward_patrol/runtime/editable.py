@@ -4,7 +4,7 @@ from dataclasses import asdict
 import json
 import math
 from types import SimpleNamespace
-import pybullet as p
+from ward_patrol.simulation.physics import bullet as p
 
 from ward_patrol.maps.geometry import Planner, charger_placement_error, compile_floor, footprint, validate
 from ward_patrol.runtime.core import Runtime, DT

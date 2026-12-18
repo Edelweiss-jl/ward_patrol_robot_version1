@@ -396,14 +396,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'error':'无法写入工作区，请检查存储状态后重试'},status=500)
 
 
-def main():
+def main(argv=None, *, on_ready=None):
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=8000)
     parser.add_argument('--no-mqtt',action='store_true',help='在运行进程内模拟体征采样')
     parser.add_argument('--gui',action='store_true')
     parser.add_argument('--engine',choices=('editable','zhongyi'),help='默认使用中医引擎和内置 MQTT，GUI 使用 editable')
     parser.add_argument('--workspace',default='outputs',help='地图配置、任务和运行记录的目录')
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
     if args.engine is None:
         args.engine = 'editable' if args.gui else 'zhongyi'
     if args.engine=='zhongyi' and args.gui:
@@ -418,8 +418,11 @@ def main():
     server.daemon_threads=True
     server.runner=runner
     server.workspace=workspace
-    print(f'http://127.0.0.1:{args.port}',flush=True)
+    url = f'http://127.0.0.1:{server.server_port}'
+    print(url, flush=True)
     try:
+        if on_ready:
+            on_ready(url)
         server.serve_forever()
     except KeyboardInterrupt:
         pass

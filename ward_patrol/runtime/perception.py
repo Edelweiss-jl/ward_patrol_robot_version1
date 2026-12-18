@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import math
 import random
 
-import pybullet as p
+from ward_patrol.simulation.physics import bullet as p
 
 from ward_patrol.maps.geometry import Planner
 from ward_patrol.runtime.dstar_nav import DStarNavigator
