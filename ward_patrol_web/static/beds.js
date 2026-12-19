@@ -125,6 +125,18 @@ function renderRows() {
   }
 }
 
+const news2ScoringTable='https://www.rcp.ac.uk/media/alxev00t/news2-chart-1_the-news-scoring-system_0_0.pdf';
+const news2TriggersTable='https://www.rcp.ac.uk/media/2acdezkd/news2-chart-2_news-thresholds-and-triggers_0.pdf';
+const pediatricReferenceTable='https://www.rch.org.au/clinicalguide/guideline_index/Normal_Ranges_for_Physiological_Variables/';
+const restingPulseTables='https://www.cdc.gov/nchs/data/nhsr/nhsr041.pdf#page=13';
+
+function appendReferenceLink(parent, label, url) {
+  const link = appendText(parent, 'a', label+' ↗');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+}
+
 function renderAssessment(assessment) {
   const panel = byId('assessment');
   panel.replaceChildren();
@@ -137,10 +149,18 @@ function renderAssessment(assessment) {
   const summary = appendText(panel, 'p', [appearance?.label, rule,
     assessment.score == null ? null : `${assessment.score} 分`].filter(Boolean).join(' · '));
   summary.style.color = appearance?.color || '';
-  if (assessment.source) {
-    const link = appendText(panel, 'a', '查看评分或参考来源');
-    link.href = assessment.source;
+  const sources = document.createElement('div');
+  sources.className = 'assessment-sources';
+  if (assessment.rule==='news2') {
+    appendReferenceLink(sources,'NEWS2 原始评分表',news2ScoringTable);
+    appendReferenceLink(sources,'NEWS2 原始触发表',news2TriggersTable);
+  } else if (assessment.rule==='pediatric_reference') {
+    const link = appendText(sources, 'a', 'RCH 儿童年龄参考表');
+    link.href = pediatricReferenceTable;
+  } else if (assessment.source) {
+    appendReferenceLink(sources,'查看评分或参考来源',assessment.source);
   }
+  if (sources.childElementCount) panel.append(sources);
   if (assessment.reasons.length) {
     const reasons = document.createElement('ul');
     for (const reason of assessment.reasons) appendText(reasons, 'li', reason);
@@ -156,8 +176,8 @@ function renderAssessment(assessment) {
     if (item.reference) {
       const label = `${item.reference.join('–')} ${item.unit}${item.outside_reference ? '（参考范围外）' : ''}`;
       if (item.reference_source) {
-        const link = appendText(reference, 'a', `静息脉搏 P5–P95 ${label}`);
-        link.href = item.reference_source;
+        const source = item.metric==='heart_rate' ? restingPulseTables : item.reference_source;
+        appendReferenceLink(reference,`静息脉搏 P5–P95 ${label}`,source);
       } else {
         reference.textContent = label;
       }

@@ -47,6 +47,7 @@ main { max-width: 1320px; margin: 0 auto; }
 .bed-page .assessment { margin-top: 20px; padding: 12px; background: #f6f9fa; }
 .assessment h3 { margin: 0 0 6px; font-size: 14px; }
 .assessment p { margin: 6px 0; }
+.assessment-sources { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; }
 .assessment ul { margin: 6px 0; padding-left: 20px; }
 @media (max-width: 850px) {
   .bed-columns { grid-template-columns: minmax(0, 1fr); }

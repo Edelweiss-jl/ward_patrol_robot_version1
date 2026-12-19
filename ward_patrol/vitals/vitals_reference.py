@@ -1,9 +1,9 @@
 """Published reference data used by the simulation."""
 from math import floor, isfinite
 
-NEWS2_SOURCE = 'https://www.rcplondon.ac.uk/media/ctulqqbn/news2-executive-summary_0.pdf'
+NEWS2_SOURCE = 'https://www.rcp.ac.uk/media/alxev00t/news2-chart-1_the-news-scoring-system_0_0.pdf'
 PEDIATRIC_SOURCE = 'https://www.rch.org.au/clinicalguide/guideline_index/Normal_Ranges_for_Physiological_Variables/'
-PULSE_SOURCE = 'https://www.cdc.gov/nchs/data/nhsr/nhsr041.pdf'
+PULSE_SOURCE = 'https://www.cdc.gov/nchs/data/nhsr/nhsr041.pdf#page=13'
 
 # NEWS2 chart, SpO2 scale 1. Each row gives inclusive upper limits and scores.
 NEWS2_BANDS = {
