@@ -15,6 +15,9 @@ from ward_patrol.vitals.mqtt_bus import MqttBus
 from ward_patrol.vitals.protocol import loads
 
 
+RECEIPT_TIMEOUT = 15
+
+
 class LocalBroker:
     def __init__(self, port):
         self.port = port
@@ -152,7 +155,8 @@ class WardMQTT:
 
     def enqueue(self, topic, data):
         # Use JSON wire types so tuples cannot prevent matching a legitimate echo.
-        self.pending[uuid4().hex] = [topic, json.loads(json.dumps(data)), 0.]
+        now = time.monotonic()
+        self.pending[uuid4().hex] = [topic, json.loads(json.dumps(data)), now - 2, now + RECEIPT_TIMEOUT]
 
     def dispatch(self, command):
         # Only accept an exact echo of a command created by this workbench.
@@ -182,7 +186,7 @@ class WardMQTT:
             token = data.get('transport_id')
             if not core or not isinstance(token,str) or token not in self.pending:
                 continue
-            expected, payload, _ = self.pending[token]
+            expected, payload, _, _ = self.pending[token]
             if topic == self.topics['status']:
                 cached = self.sampling.results.get(payload.get('sample_id'))
                 if expected != self.topics['arrival'] or data != cached or not core.accept_sample(data):
@@ -193,12 +197,21 @@ class WardMQTT:
                 continue
             del self.pending[token]
         for token, entry in list(self.pending.items()):
-            topic, payload, sent = entry
+            topic, payload, sent, deadline = entry
+            if now >= deadline:
+                del self.pending[token]
+                core.mqtt_delivery_failed(payload, 'MQTT 回执超时')
+                continue
             if now-sent < 2:
                 continue
             bus = self.fleet if topic == self.topics['arrival'] else self.console
             if bus.client.is_connected() and not bus.publish(topic,dict(payload,transport_id=token),qos=1).rc:
                 entry[2] = now
+
+    def cancel_pending(self, core):
+        for token in list(self.pending):
+            _, payload, _, _ = self.pending.pop(token)
+            core.mqtt_delivery_failed(payload, '巡查已结束，未收到 MQTT 回执')
 
     def telemetry(self, snapshot):
         base = dict(run_id=snapshot['run_id'], step=snapshot['step'])

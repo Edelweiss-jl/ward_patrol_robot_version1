@@ -113,6 +113,15 @@ class SimRunner(threading.Thread):
                 if link and not core.ended:
                     link.flush()
                 snapshot = core.snapshot()
+                if self.workspace and core.started and not core.paused and not core.ended:
+                    can_finish = (self.engine == 'zhongyi' and snapshot['tasks']
+                                  and all(task['status'] in ('completed', 'cancelled', 'expired') for task in snapshot['tasks'])
+                                  and all(robot['status'] == 'parked' for robot in snapshot['robots']))
+                    if can_finish or core.step % 30 == 0:
+                        self.workspace.submit_queued_editor_tasks(snapshot, core.submit)
+                    if can_finish and not core.commands and self.incoming.empty() and not (self.transport and self.transport.pending):
+                        core.finish_automatically()
+                        snapshot = core.snapshot()
                 if self.transport:
                     self.transport.telemetry(snapshot)
                 if core.ended:
@@ -129,8 +138,6 @@ class SimRunner(threading.Thread):
                     continue
                 if self.workspace and core.started and not core.paused and core.step % 15 == 0:
                     self.workspace.incidents.observe(snapshot)
-                if self.workspace and core.started and not core.paused and core.step % 30 == 0:
-                    self.workspace.submit_queued_editor_tasks(self.state, core.submit)
                 deadline += DT / core.speed
                 delay = deadline-time.monotonic()
                 if delay > 0:

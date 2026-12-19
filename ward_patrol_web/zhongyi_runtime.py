@@ -177,18 +177,37 @@ class ZhongyiRuntime:
             self._emit('patrol_created', patrol_id=record['id'],
                        visit_task_ids=[job for job, spec in self.specs.items() if spec['patrol_id']==record['id']])
 
+    def mqtt_delivery_failed(self, payload, reason):
+        command = payload.get('command')
+        if command:
+            self._emit('command_rejected', command_id=command['command_id'],
+                       action='publish_patrols', reason=reason)
+            return
+        sample_id = payload['sample_id']
+        sample = self.samples.get(sample_id)
+        if sample and not sample['accepted'] and not sample.get('skipped'):
+            sample['skipped'] = True
+            self._emit('vitals_skipped', task_id=payload['task_id'], robot_id=payload['robot_id'],
+                       sample_id=sample_id, reason=reason)
+
+    def finish_automatically(self):
+        self.ended = True
+        self._emit('run_completed', reason='所有巡检任务已结束，机器人已停稳，体征请求已处理。')
+
     def advance(self):
         while self.commands:
             command = self.commands.popleft()
             action = command.get('action')
             try:
+                if self.ended:
+                    raise ValueError('巡查已结束。')
                 if action=='resume':
                     self.started, self.paused = True, False
                 elif action=='pause':
                     self.paused = True
                 elif action=='end_run':
-                    if self.transport and self.transport.pending:
-                        raise ValueError('仍有 MQTT 下发或采样等待回执，请恢复连接后重试。')
+                    if self.transport:
+                        self.transport.cancel_pending(self)
                     self.ended = True
                 elif action=='set_speed' and command.get('speed') in (1,2,4,8):
                     self.speed = command['speed']
@@ -268,7 +287,7 @@ class ZhongyiRuntime:
     def accept_sample(self, result):
         identity = result.get('sample_id')
         sample = self.samples.get(identity) if isinstance(identity, str) else None
-        if not sample or sample['accepted']:
+        if not sample or sample['accepted'] or sample.get('skipped'):
             return False
         request = sample['request']
         if any(result.get(k)!=v for k,v in request.items()):

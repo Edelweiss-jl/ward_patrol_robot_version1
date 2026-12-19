@@ -2030,6 +2030,7 @@ async function deleteSavedTask(record, permanent=false) {
 
 const taskQueueStatus={blocked:'受阻',failed:'失败',pending:'待分配',assigned:'执行中',completed:'已完成',cancelled:'已取消',expired:'已超时'};
 const eventLabels={
+  run_completed:'巡查自动结束',
   obstacle_negotiated:'行人交涉让行',
   obstacle_pushed:'推车搬运移开',
   obstacle_push_aborted:'推车搬运中断',
